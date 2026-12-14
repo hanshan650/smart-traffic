@@ -1,0 +1,353 @@
+{
+  "model": "accident_forecaster",
+  "title": "路段历史事故数量预测",
+  "trainedAt": "2026-12-14T16:36:42",
+  "durationSeconds": 13.1,
+  "architecture": "GRU(32) + MLP(48) 残差于季节/近期先验",
+  "parameters": 5766,
+  "task": {
+    "historyMonths": 12,
+    "horizonMonths": 6,
+    "target": "路段月度事故数量（起/月）"
+  },
+  "data": {
+    "source": "nypd_collisions",
+    "description": "纽约交警（NYPD Motor Vehicle Collisions）2015–2025 真实路段月度事故统计（Top 45 条高发路段，132 个月）",
+    "roads": 45,
+    "months": 132,
+    "split": {
+      "train": "2015–2022",
+      "val": "2023",
+      "test": "2024–2025"
+    },
+    "samples": {
+      "train": 3555,
+      "val": 315,
+      "test": 855
+    },
+    "roadMapping": {
+      "R001": "BELT PARKWAY",
+      "R002": "BROADWAY",
+      "R003": "LONG ISLAND EXPRESSWAY",
+      "R004": "BROOKLYN QUEENS EXPRESSWAY",
+      "R005": "ATLANTIC AVENUE",
+      "R006": "GRAND CENTRAL PKWY",
+      "R007": "3 AVENUE",
+      "R008": "FDR DRIVE",
+      "R009": "NORTHERN BOULEVARD",
+      "R010": "MAJOR DEEGAN EXPRESSWAY",
+      "R011": "CROSS ISLAND PARKWAY",
+      "R012": "LINDEN BOULEVARD",
+      "R013": "CROSS BRONX EXPY"
+    }
+  },
+  "methods": {
+    "gru": "GRU + 季节先验残差（本文）",
+    "movingAverage": "近 3 月均值基线",
+    "seasonalNaive": "去年同期基线"
+  },
+  "overall": {
+    "gru": {
+      "mae": 6.80882,
+      "rmse": 10.20602,
+      "mape": 113.494
+    },
+    "movingAverage": {
+      "mae": 7.0989,
+      "rmse": 10.72433,
+      "mape": 120.731
+    },
+    "seasonalNaive": {
+      "mae": 13.53489,
+      "rmse": 17.40364,
+      "mape": 278.863
+    }
+  },
+  "horizons": [
+    {
+      "months": 1,
+      "gru": {
+        "mae": 5.4979,
+        "rmse": 8.30904,
+        "mape": 60.456
+      },
+      "movingAverage": {
+        "mae": 5.50487,
+        "rmse": 8.19177,
+        "mape": 59.752
+      },
+      "seasonalNaive": {
+        "mae": 12.46082,
+        "rmse": 16.41523,
+        "mape": 211.526
+      }
+    },
+    {
+      "months": 3,
+      "gru": {
+        "mae": 6.70249,
+        "rmse": 10.19747,
+        "mape": 103.139
+      },
+      "movingAverage": {
+        "mae": 6.67212,
+        "rmse": 10.21532,
+        "mape": 101.284
+      },
+      "seasonalNaive": {
+        "mae": 13.73333,
+        "rmse": 17.55,
+        "mape": 283.016
+      }
+    },
+    {
+      "months": 6,
+      "gru": {
+        "mae": 7.96433,
+        "rmse": 11.58409,
+        "mape": 174.241
+      },
+      "movingAverage": {
+        "mae": 8.80039,
+        "rmse": 12.83984,
+        "mape": 197.075
+      },
+      "seasonalNaive": {
+        "mae": 13.76842,
+        "rmse": 17.74807,
+        "mape": 330.879
+      }
+    }
+  ],
+  "improvement": {
+    "vsMovingAverage": 4.09,
+    "vsSeasonalNaive": 49.69
+  },
+  "trainingCurve": [
+    {
+      "epoch": 1,
+      "trainLoss": 0.40312,
+      "valMae": 5.53
+    },
+    {
+      "epoch": 2,
+      "trainLoss": 0.3947,
+      "valMae": 5.563
+    },
+    {
+      "epoch": 3,
+      "trainLoss": 0.38926,
+      "valMae": 5.594
+    },
+    {
+      "epoch": 4,
+      "trainLoss": 0.38739,
+      "valMae": 5.486
+    },
+    {
+      "epoch": 5,
+      "trainLoss": 0.38556,
+      "valMae": 5.608
+    },
+    {
+      "epoch": 6,
+      "trainLoss": 0.3833,
+      "valMae": 5.972
+    },
+    {
+      "epoch": 7,
+      "trainLoss": 0.38084,
+      "valMae": 5.635
+    },
+    {
+      "epoch": 8,
+      "trainLoss": 0.37946,
+      "valMae": 5.526
+    },
+    {
+      "epoch": 9,
+      "trainLoss": 0.37637,
+      "valMae": 5.562
+    },
+    {
+      "epoch": 10,
+      "trainLoss": 0.37548,
+      "valMae": 5.518
+    },
+    {
+      "epoch": 11,
+      "trainLoss": 0.37437,
+      "valMae": 5.599
+    },
+    {
+      "epoch": 12,
+      "trainLoss": 0.37501,
+      "valMae": 5.483
+    },
+    {
+      "epoch": 13,
+      "trainLoss": 0.37309,
+      "valMae": 5.551
+    },
+    {
+      "epoch": 14,
+      "trainLoss": 0.37236,
+      "valMae": 5.485
+    },
+    {
+      "epoch": 15,
+      "trainLoss": 0.37211,
+      "valMae": 5.434
+    },
+    {
+      "epoch": 16,
+      "trainLoss": 0.37173,
+      "valMae": 5.537
+    },
+    {
+      "epoch": 17,
+      "trainLoss": 0.37117,
+      "valMae": 5.387
+    },
+    {
+      "epoch": 18,
+      "trainLoss": 0.37058,
+      "valMae": 5.431
+    },
+    {
+      "epoch": 19,
+      "trainLoss": 0.37034,
+      "valMae": 5.401
+    },
+    {
+      "epoch": 20,
+      "trainLoss": 0.36957,
+      "valMae": 5.473
+    },
+    {
+      "epoch": 21,
+      "trainLoss": 0.36938,
+      "valMae": 5.518
+    },
+    {
+      "epoch": 22,
+      "trainLoss": 0.36909,
+      "valMae": 5.498
+    },
+    {
+      "epoch": 23,
+      "trainLoss": 0.36869,
+      "valMae": 5.44
+    },
+    {
+      "epoch": 24,
+      "trainLoss": 0.36856,
+      "valMae": 5.358
+    },
+    {
+      "epoch": 25,
+      "trainLoss": 0.36806,
+      "valMae": 5.395
+    },
+    {
+      "epoch": 26,
+      "trainLoss": 0.36793,
+      "valMae": 5.449
+    },
+    {
+      "epoch": 27,
+      "trainLoss": 0.36764,
+      "valMae": 5.369
+    },
+    {
+      "epoch": 28,
+      "trainLoss": 0.36731,
+      "valMae": 5.418
+    },
+    {
+      "epoch": 29,
+      "trainLoss": 0.36746,
+      "valMae": 5.384
+    },
+    {
+      "epoch": 30,
+      "trainLoss": 0.36686,
+      "valMae": 5.369
+    },
+    {
+      "epoch": 31,
+      "trainLoss": 0.36689,
+      "valMae": 5.377
+    },
+    {
+      "epoch": 32,
+      "trainLoss": 0.36705,
+      "valMae": 5.33
+    },
+    {
+      "epoch": 33,
+      "trainLoss": 0.36682,
+      "valMae": 5.369
+    },
+    {
+      "epoch": 34,
+      "trainLoss": 0.3665,
+      "valMae": 5.339
+    },
+    {
+      "epoch": 35,
+      "trainLoss": 0.3666,
+      "valMae": 5.351
+    },
+    {
+      "epoch": 36,
+      "trainLoss": 0.3665,
+      "valMae": 5.394
+    },
+    {
+      "epoch": 37,
+      "trainLoss": 0.36638,
+      "valMae": 5.376
+    },
+    {
+      "epoch": 38,
+      "trainLoss": 0.36631,
+      "valMae": 5.371
+    },
+    {
+      "epoch": 39,
+      "trainLoss": 0.36605,
+      "valMae": 5.387
+    },
+    {
+      "epoch": 40,
+      "trainLoss": 0.366,
+      "valMae": 5.379
+    },
+    {
+      "epoch": 41,
+      "trainLoss": 0.36619,
+      "valMae": 5.383
+    },
+    {
+      "epoch": 42,
+      "trainLoss": 0.36614,
+      "valMae": 5.381
+    },
+    {
+      "epoch": 43,
+      "trainLoss": 0.366,
+      "valMae": 5.378
+    },
+    {
+      "epoch": 44,
+      "trainLoss": 0.36587,
+      "valMae": 5.381
+    },
+    {
+      "epoch": 45,
+      "trainLoss": 0.36613,
+      "valMae": 5.38
+    }
+  ]
+}

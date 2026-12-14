@@ -893,10 +893,8 @@ export interface SnapshotPayload {
 }
 
 // ==========================================================================
-// 机器学习（流量预测 + 事故候选判别）
+// 机器学习（车流量预测 + 历史事故数量预测，真实数据集驱动）
 // ==========================================================================
-
-export type AccidentScoringMode = 'rule' | 'ml' | 'hybrid'
 
 export interface MlThresholdBand {
   level: CongestionLevel
@@ -922,6 +920,7 @@ export interface MlModelBrief {
   trainedAt?: string | null
   architecture: string
   parameters?: number | null
+  dataSource?: string
   summary: Record<string, unknown>
 }
 
@@ -957,6 +956,7 @@ export interface RoadFlowForecast {
   roadName: string
   lanes: number
   speedLimit: number
+  sensorId?: number | null
   current: { vc: number; level: CongestionLevel; speedKmh: number }
   horizons: FlowHorizonItem[]
   trend: 'rising' | 'falling' | 'stable'
@@ -1005,35 +1005,44 @@ export interface FlowMetricsResponse {
   trainingCurve: { epoch: number; trainLoss: number; valMae: number }[]
 }
 
-export interface BinaryMetric {
-  threshold: number
-  precision: number
-  recall: number
-  f1: number
-  accuracy: number
-  falsePositiveRate: number
-  auc: number | null
-  confusion: { tp: number; fp: number; fn: number; tn: number }
-  support: { positive: number; negative: number }
+export type AccidentRiskLevel = 'low' | 'medium' | 'high' | 'critical'
+
+export interface AccidentHistoryPoint {
+  month: string
+  crashes: number
+  injured: number
 }
 
-export interface EventKindStat {
-  kind: string
-  label: string
-  positive: boolean
-  total: number
-  alarmed: number
-  rate: number
+export interface AccidentForecastPoint {
+  month: string
+  predicted: number
+  seasonalNaive: number
+  movingAverage: number
 }
 
-export interface EventLevelMetric {
-  detectionRate: number
-  falseAlarmRate: number
-  precision: number
-  f1: number
-  meanDelayFrames: number | null
-  confusion: { tp: number; fp: number; fn: number; tn: number }
-  byKind: EventKindStat[]
+export interface RoadAccidentForecast {
+  roadId: string
+  roadName: string
+  sourceRoadName: string
+  dataSource: string
+  lastMonth: string
+  lastMonthCrashes: number
+  lastYearMonthlyAvg: number
+  next1m: number
+  next3mTotal: number
+  next6mTotal: number
+  trend: 'rising' | 'falling' | 'stable'
+  riskLevel: AccidentRiskLevel
+  riskLabel: string
+  history: AccidentHistoryPoint[]
+  forecast: AccidentForecastPoint[]
+}
+
+export interface AccidentForecastResponse {
+  success: boolean
+  generatedAt: string
+  count: number
+  items: RoadAccidentForecast[]
 }
 
 export interface AccidentMetricsResponse {
@@ -1044,22 +1053,20 @@ export interface AccidentMetricsResponse {
   durationSeconds: number
   architecture: string
   parameters: number
-  threshold: number
-  features: { key: string; label: string }[]
+  task: { historyMonths: number; horizonMonths: number; target: string }
   data: {
     source: string
     description: string
-    kinds: { kind: string; label: string; positive: boolean }[]
-    episodes: { train: number; val: number; test: number }
-    samples: { train: number; val: number; test: number; trainPositive: number }
+    roads: number
+    months: number
+    split: { train: string; val: string; test: string }
+    samples: { train: number; val: number; test: number }
   }
   methods: Record<string, string>
-  frameLevel: Record<string, BinaryMetric>
-  roc: Record<string, { fpr: number; tpr: number }[]>
-  featureImportance: { key: string; label: string; auc_drop: number }[]
-  eventLevel: Record<string, EventLevelMetric>
-  eventModes: Record<string, string>
-  trainingCurve: { epoch: number; valAuc: number }[]
+  overall: Record<string, RegressionMetric>
+  horizons: ({ months: number } & Record<string, RegressionMetric>)[]
+  improvement: { vsMovingAverage: number; vsSeasonalNaive: number }
+  trainingCurve: { epoch: number; trainLoss: number; valMae: number }[]
 }
 
 // ==========================================================================

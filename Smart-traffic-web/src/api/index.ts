@@ -6,8 +6,8 @@
  */
 import { http } from './client'
 import type {
+  AccidentForecastResponse,
   AccidentMetricsResponse,
-  AccidentScoringMode,
   AlgorithmConfig,
   AlgorithmInfo,
   AmapRoute,
@@ -274,11 +274,9 @@ export const accidentApi = {
       .then((r) => r.data),
 
   /** 运行合成轨迹仿真（无需真实事故视频） */
-  simulate: (scenarioKey: string, scoringMode: AccidentScoringMode = 'hybrid') =>
+  simulate: (scenarioKey: string) =>
     http
-      .post<SimulationResult>('/accident/simulate', null, {
-        params: { scenario: scenarioKey, scoringMode },
-      })
+      .post<SimulationResult>('/accident/simulate', null, { params: { scenario: scenarioKey } })
       .then((r) => r.data),
 
   /** 抓取实时片段并分析（同步阻塞，耗时数秒到数十秒） */
@@ -289,7 +287,6 @@ export const accidentApi = {
     roadId?: string
     latitude?: number
     longitude?: number
-    scoringMode?: AccidentScoringMode
   }) =>
     http
       .post<AnalyzeResult>('/accident/analyze', null, { params, timeout: 180000 })
@@ -520,6 +517,13 @@ export const mlApi = {
       .then((r) => r.data),
 
   flowMetrics: () => http.get<FlowMetricsResponse>('/ml/flow/metrics').then((r) => r.data),
+
+  accidentForecast: (roadIds?: string[]) =>
+    http
+      .get<AccidentForecastResponse>('/ml/accident/forecast', {
+        params: roadIds?.length ? { roadIds: roadIds.join(',') } : undefined,
+      })
+      .then((r) => r.data),
 
   accidentMetrics: () =>
     http.get<AccidentMetricsResponse>('/ml/accident/metrics').then((r) => r.data),

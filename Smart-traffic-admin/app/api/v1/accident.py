@@ -107,27 +107,14 @@ def list_scenarios() -> dict[str, Any]:
 @router.post('/simulate', summary='合成轨迹仿真')
 def simulate(
     scenario: str = Query('collision', description='场景 key'),
-    scoring_mode: str = Query('hybrid', alias='scoringMode', description='评分模式：rule / ml / hybrid'),
 ) -> dict[str, Any]:
     """运行合成轨迹仿真，返回判定结果与证据链。
 
     这是**算法验证与答辩演示的主要入口**：四种场景分别覆盖
     正样本与两类典型误报陷阱。
     """
-    if scoring_mode not in ('rule', 'ml', 'hybrid'):
-        raise HTTPException(
-            status_code=400,
-            detail={
-                'success': False,
-                'error': f'不支持的评分模式：{scoring_mode}',
-                'hint': '可选：rule、ml、hybrid',
-            },
-        )
     try:
-        result = accident_service.simulate_scenario(
-            scenario,
-            config=AccidentConfig(scoring_mode=scoring_mode),
-        )
+        result = accident_service.simulate_scenario(scenario)
     except ValueError as exc:
         raise HTTPException(
             status_code=400,
@@ -153,25 +140,18 @@ def analyze(
         description='分析帧数',
     ),
     road_id: str = Query('R001', alias='roadId'),
-    scoring_mode: str = Query('hybrid', alias='scoringMode', description='评分模式：rule / ml / hybrid'),
 ) -> dict[str, Any]:
     """抓取实时流的一段（默认 30 帧 ≈ 3 秒）并执行事故分析。
 
     注意：本接口会**同步阻塞**若干秒（抽帧 + 逐帧推理），
     同步端点由 FastAPI 放入线程池执行，不阻塞事件循环。
     """
-    if scoring_mode not in ('rule', 'ml', 'hybrid'):
-        raise HTTPException(
-            status_code=400,
-            detail={'success': False, 'error': f'不支持的评分模式：{scoring_mode}'},
-        )
     try:
         result = accident_service.analyze_camera(
             camera_num=camera_num,
             source_key=source,
             frame_count=frame_count,
             road_id=road_id,
-            config=AccidentConfig(scoring_mode=scoring_mode),
         )
     except VideoSourceError as exc:
         raise HTTPException(status_code=503, detail=exc.to_dict()) from exc

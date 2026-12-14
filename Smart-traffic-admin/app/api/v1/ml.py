@@ -1,14 +1,15 @@
 """
-机器学习预测与模型管理接口
-==========================
-+----------------------------------+------------------------------------------+
-| ``GET  /ml/status``              | 两个模型的状态、架构摘要与训练任务进度    |
-| ``GET  /ml/flow/forecast``       | 路段未来 15/30/60 分钟交通流预测          |
-| ``GET  /ml/flow/metrics``        | 流量预测模型离线评估（含基线对比与曲线）  |
-| ``GET  /ml/accident/metrics``    | 事故判别模型离线评估（ROC / 特征重要性）  |
-| ``POST /ml/train``               | 后台启动重训练（all / flow / accident）   |
-| ``GET  /ml/train/status``        | 查询当前训练任务进度                      |
-+----------------------------------+------------------------------------------+
+机器学习预测与模型管理接口（真实数据集驱动）
+============================================
++----------------------------------+----------------------------------------------+
+| ``GET  /ml/status``              | 两个模型的状态、数据源、架构摘要与训练进度    |
+| ``GET  /ml/flow/forecast``       | 路段未来 15/30/60 分钟车流量预测（PeMS08）    |
+| ``GET  /ml/flow/metrics``        | 车流量预测离线评估（PeMS08 测试集 + 基线）    |
+| ``GET  /ml/accident/forecast``   | 路段未来 6 个月事故数量预测（NYPD 2015-2025） |
+| ``GET  /ml/accident/metrics``    | 事故数量预测离线评估（2024–2025 测试集）      |
+| ``POST /ml/train``               | 后台启动重训练（all / flow / accident）       |
+| ``GET  /ml/train/status``        | 查询当前训练任务进度                          |
++----------------------------------+----------------------------------------------+
 """
 from __future__ import annotations
 
@@ -18,14 +19,10 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
-from app.ml import accident_classifier, flow_forecast
+from app.ml import accident_forecast, flow_forecast
 from app.ml.common import ModelNotReady, load_json, torch_available
 
 router = APIRouter(prefix='/ml', tags=['机器学习'])
-
-# ==========================================================================
-# 后台训练任务状态（单进程内串行，防止重复触发把 CPU 打满）
-# ==========================================================================
 
 _JOB_LOCK = threading.Lock()
 _JOB: dict[str, Any] = {
@@ -53,18 +50,18 @@ def _run_training(target: str) -> None:
     try:
         if target == 'all':
             flow_forecast.train(
-                progress=lambda msg, r: _update_job(stage=f'[流量预测] {msg}', progress=round(r * 0.5, 3))
+                progress=lambda msg, r: _update_job(stage=f'[车流量预测] {msg}', progress=round(r * 0.65, 3))
             )
-            accident_classifier.train(
-                progress=lambda msg, r: _update_job(stage=f'[事故判别] {msg}', progress=round(0.5 + r * 0.5, 3))
+            accident_forecast.train(
+                progress=lambda msg, r: _update_job(stage=f'[事故数量预测] {msg}', progress=round(0.65 + r * 0.35, 3))
             )
         elif target == 'flow':
             flow_forecast.train(
-                progress=lambda msg, r: _update_job(stage=f'[流量预测] {msg}', progress=round(r, 3))
+                progress=lambda msg, r: _update_job(stage=f'[车流量预测] {msg}', progress=round(r, 3))
             )
         elif target == 'accident':
-            accident_classifier.train(
-                progress=lambda msg, r: _update_job(stage=f'[事故判别] {msg}', progress=round(r, 3))
+            accident_forecast.train(
+                progress=lambda msg, r: _update_job(stage=f'[事故数量预测] {msg}', progress=round(r, 3))
             )
         _update_job(
             running=False,
@@ -73,18 +70,13 @@ def _run_training(target: str) -> None:
             finishedAt=datetime.now().isoformat(timespec='seconds'),
             error='',
         )
-    except Exception as exc:  # pragma: no cover - 后台线程兜底
+    except Exception as exc:  # pragma: no cover
         _update_job(
             running=False,
             stage='训练失败',
             finishedAt=datetime.now().isoformat(timespec='seconds'),
             error=str(exc),
         )
-
-
-# ==========================================================================
-# 路由
-# ==========================================================================
 
 
 @router.get('/status', summary='ML 模型总览')
@@ -94,14 +86,14 @@ def ml_status() -> dict[str, Any]:
         'torchAvailable': torch_available(),
         'models': {
             'flow': flow_forecast.get_service().describe(),
-            'accident': accident_classifier.describe(),
+            'accident': accident_forecast.get_service().describe(),
         },
         'thresholds': flow_forecast.thresholds(),
         'training': _job_snapshot(),
     }
 
 
-@router.get('/flow/forecast', summary='路段短时交通流预测')
+@router.get('/flow/forecast', summary='路段短时车流量预测')
 def flow_forecast_endpoint(
     road_ids: str | None = Query(
         None,
@@ -124,24 +116,46 @@ def flow_forecast_endpoint(
     }
 
 
-@router.get('/flow/metrics', summary='流量预测评估指标')
+@router.get('/flow/metrics', summary='车流量预测评估指标')
 def flow_metrics() -> dict[str, Any]:
     data = load_json(flow_forecast.METRICS_PATH)
     if data is None:
         raise HTTPException(
             status_code=503,
-            detail=ModelNotReady('流量预测模型尚未训练').to_dict(),
+            detail=ModelNotReady('车流量预测模型尚未训练').to_dict(),
         )
     return {'success': True, **data}
 
 
-@router.get('/accident/metrics', summary='事故判别模型评估指标')
+@router.get('/accident/forecast', summary='路段未来事故数量预测')
+def accident_forecast_endpoint(
+    road_ids: str | None = Query(
+        None,
+        alias='roadIds',
+        description='逗号分隔的路段编号（如 R001,R002）；留空返回全部路段',
+    ),
+) -> dict[str, Any]:
+    ids = [item.strip() for item in road_ids.split(',') if item.strip()] if road_ids else None
+    try:
+        items = accident_forecast.get_service().forecast(road_ids=ids)
+    except ModelNotReady as exc:
+        raise HTTPException(status_code=503, detail=exc.to_dict()) from exc
+
+    return {
+        'success': True,
+        'generatedAt': datetime.now().isoformat(timespec='seconds'),
+        'count': len(items),
+        'items': items,
+    }
+
+
+@router.get('/accident/metrics', summary='路段事故数量预测评估指标')
 def accident_metrics() -> dict[str, Any]:
-    data = load_json(accident_classifier.METRICS_PATH)
+    data = load_json(accident_forecast.METRICS_PATH)
     if data is None:
         raise HTTPException(
             status_code=503,
-            detail=ModelNotReady('事故判别模型尚未训练').to_dict(),
+            detail=ModelNotReady('路段事故预测模型尚未训练').to_dict(),
         )
     return {'success': True, **data}
 

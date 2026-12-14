@@ -1,8 +1,8 @@
 {
   "model": "flow_forecaster",
   "title": "路段短时交通流预测",
-  "trainedAt": "2026-12-14T16:11:09",
-  "durationSeconds": 69.9,
+  "trainedAt": "2026-12-14T16:35:24",
+  "durationSeconds": 160.3,
   "architecture": "GRU(48) + MLP(64) 残差于历史均值先验",
   "parameters": 12620,
   "task": {
@@ -12,19 +12,34 @@
     "target": "路段饱和度 V/C"
   },
   "data": {
-    "source": "synthetic",
-    "description": "日周期需求 + AR(1) 扰动 + 泊松突发事件 + BPR 速度模型",
-    "segments": 13,
-    "days": 35,
+    "source": "pems08",
+    "description": "Caltrans PeMS08 真实高速线圈数据（5 分钟粒度，48/170 活跃检测器，2016-07-01 至 2016-08-31 共 62 天）",
+    "segments": 48,
+    "days": 62,
     "split": {
-      "train": 25,
-      "val": 5,
-      "test": 5
+      "train": 42,
+      "val": 9,
+      "test": 11
     },
     "samples": {
-      "train": 46657,
-      "val": 6240,
-      "test": 6240
+      "train": 144912,
+      "val": 31104,
+      "test": 37872
+    },
+    "sensorMapping": {
+      "R001": 9,
+      "R002": 143,
+      "R003": 52,
+      "R004": 10,
+      "R005": 4,
+      "R006": 48,
+      "R007": 122,
+      "R008": 61,
+      "R009": 123,
+      "R010": 121,
+      "R011": 141,
+      "R012": 80,
+      "R013": 142
     }
   },
   "methods": {
@@ -34,160 +49,170 @@
   },
   "overall": {
     "gru": {
-      "mae": 0.02597,
-      "rmse": 0.04879,
-      "mape": 6.287
+      "mae": 0.03739,
+      "rmse": 0.05711,
+      "mape": 7.285
     },
     "persistence": {
-      "mae": 0.06576,
-      "rmse": 0.11315,
-      "mape": 18.82
+      "mae": 0.06665,
+      "rmse": 0.09701,
+      "mape": 13.76
     },
     "historicalAverage": {
-      "mae": 0.03314,
-      "rmse": 0.05917,
-      "mape": 7.721
+      "mae": 0.06211,
+      "rmse": 0.0902,
+      "mape": 12.587
     }
   },
   "horizons": [
     {
       "minutes": 15,
       "gru": {
-        "mae": 0.02176,
-        "rmse": 0.04257,
-        "mape": 5.36,
-        "levelAccuracy": 0.9316
+        "mae": 0.03483,
+        "rmse": 0.05322,
+        "mape": 6.781,
+        "levelAccuracy": 0.8652
       },
       "persistence": {
-        "mae": 0.03652,
-        "rmse": 0.06095,
-        "mape": 10.275,
-        "levelAccuracy": 0.8909
+        "mae": 0.04998,
+        "rmse": 0.07271,
+        "mape": 9.93,
+        "levelAccuracy": 0.8171
       },
       "historicalAverage": {
-        "mae": 0.03304,
-        "rmse": 0.05943,
-        "mape": 7.689,
-        "levelAccuracy": 0.8939
+        "mae": 0.06217,
+        "rmse": 0.09036,
+        "mape": 12.584,
+        "levelAccuracy": 0.7693
       }
     },
     {
       "minutes": 30,
       "gru": {
-        "mae": 0.02714,
-        "rmse": 0.05133,
-        "mape": 6.504,
-        "levelAccuracy": 0.9146
+        "mae": 0.03754,
+        "rmse": 0.05735,
+        "mape": 7.263,
+        "levelAccuracy": 0.8521
       },
       "persistence": {
-        "mae": 0.06297,
-        "rmse": 0.10131,
-        "mape": 18.066,
-        "levelAccuracy": 0.8296
+        "mae": 0.06322,
+        "rmse": 0.09076,
+        "mape": 12.888,
+        "levelAccuracy": 0.7811
       },
       "historicalAverage": {
-        "mae": 0.03304,
-        "rmse": 0.05943,
-        "mape": 7.688,
-        "levelAccuracy": 0.8939
+        "mae": 0.06252,
+        "rmse": 0.09053,
+        "mape": 12.646,
+        "levelAccuracy": 0.7676
       }
     },
     {
       "minutes": 60,
       "gru": {
-        "mae": 0.03086,
-        "rmse": 0.05612,
-        "mape": 7.315,
-        "levelAccuracy": 0.9016
+        "mae": 0.04129,
+        "rmse": 0.063,
+        "mape": 8.129,
+        "levelAccuracy": 0.8398
       },
       "persistence": {
-        "mae": 0.11056,
-        "rmse": 0.17029,
-        "mape": 32.479,
-        "levelAccuracy": 0.7522
+        "mae": 0.09451,
+        "rmse": 0.12873,
+        "mape": 20.291,
+        "levelAccuracy": 0.7105
       },
       "historicalAverage": {
-        "mae": 0.03305,
-        "rmse": 0.05943,
-        "mape": 7.692,
-        "levelAccuracy": 0.8939
+        "mae": 0.06192,
+        "rmse": 0.09004,
+        "mape": 12.559,
+        "levelAccuracy": 0.7706
       }
     }
   ],
   "improvement": {
-    "vsPersistence": 60.51,
-    "vsHistoricalAverage": 21.64
+    "vsPersistence": 43.9,
+    "vsHistoricalAverage": 39.8
   },
   "trainingCurve": [
     {
       "epoch": 1,
-      "trainLoss": 0.018331,
-      "valMae": 0.03328
+      "trainLoss": 0.030886,
+      "valMae": 0.04196
     },
     {
       "epoch": 2,
-      "trainLoss": 0.01345,
-      "valMae": 0.02836
+      "trainLoss": 0.023416,
+      "valMae": 0.04061
     },
     {
       "epoch": 3,
-      "trainLoss": 0.012436,
-      "valMae": 0.02888
+      "trainLoss": 0.022699,
+      "valMae": 0.03928
     },
     {
       "epoch": 4,
-      "trainLoss": 0.012199,
-      "valMae": 0.02785
+      "trainLoss": 0.0219,
+      "valMae": 0.03903
     },
     {
       "epoch": 5,
-      "trainLoss": 0.011887,
-      "valMae": 0.02734
+      "trainLoss": 0.02167,
+      "valMae": 0.03852
     },
     {
       "epoch": 6,
-      "trainLoss": 0.011879,
-      "valMae": 0.02788
+      "trainLoss": 0.021494,
+      "valMae": 0.03851
     },
     {
       "epoch": 7,
-      "trainLoss": 0.011713,
-      "valMae": 0.02696
+      "trainLoss": 0.021323,
+      "valMae": 0.03837
     },
     {
       "epoch": 8,
-      "trainLoss": 0.011602,
-      "valMae": 0.02738
+      "trainLoss": 0.021204,
+      "valMae": 0.03954
     },
     {
       "epoch": 9,
-      "trainLoss": 0.011566,
-      "valMae": 0.0269
+      "trainLoss": 0.021107,
+      "valMae": 0.03848
     },
     {
       "epoch": 10,
-      "trainLoss": 0.011522,
-      "valMae": 0.02728
+      "trainLoss": 0.021025,
+      "valMae": 0.03838
     },
     {
       "epoch": 11,
-      "trainLoss": 0.011467,
-      "valMae": 0.02695
+      "trainLoss": 0.020936,
+      "valMae": 0.03742
     },
     {
       "epoch": 12,
-      "trainLoss": 0.011438,
-      "valMae": 0.02669
+      "trainLoss": 0.020886,
+      "valMae": 0.03735
     },
     {
       "epoch": 13,
-      "trainLoss": 0.011425,
-      "valMae": 0.02684
+      "trainLoss": 0.020818,
+      "valMae": 0.03771
     },
     {
       "epoch": 14,
-      "trainLoss": 0.011389,
-      "valMae": 0.02669
+      "trainLoss": 0.02078,
+      "valMae": 0.03715
+    },
+    {
+      "epoch": 15,
+      "trainLoss": 0.020744,
+      "valMae": 0.03708
+    },
+    {
+      "epoch": 16,
+      "trainLoss": 0.020725,
+      "valMae": 0.03701
     }
   ]
 }
