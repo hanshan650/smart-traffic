@@ -1,18 +1,18 @@
 {
   "model": "accident_forecaster",
-  "title": "路段历史事故数量预测",
-  "trainedAt": "2026-12-14T16:36:42",
-  "durationSeconds": 13.1,
-  "architecture": "GRU(32) + MLP(48) 残差于季节/近期先验",
+  "title": "纽约路段历史事故数量预测",
+  "trainedAt": "2026-12-14T16:48:25",
+  "durationSeconds": 13.5,
+  "architecture": "GRU(32) + MLP(48) 残差于近期先验",
   "parameters": 5766,
   "task": {
     "historyMonths": 12,
     "horizonMonths": 6,
-    "target": "路段月度事故数量（起/月）"
+    "target": "纽约路段月度事故数量（起/月）"
   },
   "data": {
     "source": "nypd_collisions",
-    "description": "纽约交警（NYPD Motor Vehicle Collisions）2015–2025 真实路段月度事故统计（Top 45 条高发路段，132 个月）",
+    "description": "纽约交警（NYPD Motor Vehicle Collisions）2015–2025 真实路段月度事故统计（Top 45 条纽约高发路段，132 个月）",
     "roads": 45,
     "months": 132,
     "split": {
@@ -25,21 +25,28 @@
       "val": 315,
       "test": 855
     },
-    "roadMapping": {
-      "R001": "BELT PARKWAY",
-      "R002": "BROADWAY",
-      "R003": "LONG ISLAND EXPRESSWAY",
-      "R004": "BROOKLYN QUEENS EXPRESSWAY",
-      "R005": "ATLANTIC AVENUE",
-      "R006": "GRAND CENTRAL PKWY",
-      "R007": "3 AVENUE",
-      "R008": "FDR DRIVE",
-      "R009": "NORTHERN BOULEVARD",
-      "R010": "MAJOR DEEGAN EXPRESSWAY",
-      "R011": "CROSS ISLAND PARKWAY",
-      "R012": "LINDEN BOULEVARD",
-      "R013": "CROSS BRONX EXPY"
-    }
+    "forecastRoads": [
+      "BELT PARKWAY",
+      "BROADWAY",
+      "LONG ISLAND EXPRESSWAY",
+      "BROOKLYN QUEENS EXPRESSWAY",
+      "ATLANTIC AVENUE",
+      "GRAND CENTRAL PKWY",
+      "3 AVENUE",
+      "FDR DRIVE",
+      "NORTHERN BOULEVARD",
+      "MAJOR DEEGAN EXPRESSWAY",
+      "CROSS ISLAND PARKWAY",
+      "LINDEN BOULEVARD",
+      "CROSS BRONX EXPY",
+      "BRUCKNER BOULEVARD",
+      "2 AVENUE",
+      "FLATBUSH AVENUE",
+      "VAN WYCK EXPWY",
+      "QUEENS BOULEVARD",
+      "JAMAICA AVENUE",
+      "BRUCKNER EXPRESSWAY"
+    ]
   },
   "methods": {
     "gru": "GRU + 季节先验残差（本文）",

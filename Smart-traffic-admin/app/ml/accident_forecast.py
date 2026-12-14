@@ -365,36 +365,36 @@ def train(
         'vsSeasonalNaive': round((1 - overall['gru']['mae'] / overall['seasonalNaive']['mae']) * 100, 2),
     }
 
-    from app.services import road_network
-
-    shanghai_roads = road_network.list_segments()
-    mapped = {seg.id: road_names[i % len(road_names)] for i, seg in enumerate(shanghai_roads)}
+    # 直接保留事故量 Top 20 的纽约真实高发路段，不再映射到上海路网，保持数据真实性
+    top_k = min(20, n_roads)
+    nyc_road_ids = [f'NYC-{i + 1:02d}' for i in range(top_k)]
+    nyc_road_names = road_names[:top_k]
 
     params = sum(p.numel() for p in model.parameters())
     trained_at = datetime.now().isoformat(timespec='seconds')
     metrics = {
         'model': 'accident_forecaster',
-        'title': '路段历史事故数量预测',
+        'title': '纽约路段历史事故数量预测',
         'trainedAt': trained_at,
         'durationSeconds': round(time.time() - started, 1),
-        'architecture': f'GRU({hidden}) + MLP(48) 残差于季节/近期先验',
+        'architecture': f'GRU({hidden}) + MLP(48) 残差于近期先验',
         'parameters': int(params),
         'task': {
             'historyMonths': HISTORY_MONTHS,
             'horizonMonths': HORIZON_MONTHS,
-            'target': '路段月度事故数量（起/月）',
+            'target': '纽约路段月度事故数量（起/月）',
         },
         'data': {
             'source': 'nypd_collisions',
             'description': (
                 f'纽约交警（NYPD Motor Vehicle Collisions）2015–2025 真实路段月度事故统计'
-                f'（Top {n_roads} 条高发路段，{t_len} 个月）'
+                f'（Top {n_roads} 条纽约高发路段，{t_len} 个月）'
             ),
             'roads': n_roads,
             'months': t_len,
             'split': {'train': '2015–2022', 'val': '2023', 'test': '2024–2025'},
             'samples': {'train': int(n), 'val': int(len(va['target'])), 'test': int(len(te['target']))},
-            'roadMapping': mapped,
+            'forecastRoads': nyc_road_names,
         },
         'methods': method_labels,
         'overall': overall,
@@ -404,18 +404,18 @@ def train(
     }
 
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    # 保存最近 24 个月的真实面板（供前端展示近 2 年真实历史 + 未来 6 个月预测）
+    # 保存 Top 20 纽约路段最近 24 个月的真实面板（供前端展示近 2 年真实历史 + 未来 6 个月预测）
     keep = 24
     torch.save(
         {
             'state_dict': best_state,
             'hidden': hidden,
-            'scales': scales[: len(shanghai_roads)],
-            'road_ids': [s.id for s in shanghai_roads],
-            'source_roads': [road_names[i % len(road_names)] for i in range(len(shanghai_roads))],
+            'scales': scales[:top_k],
+            'road_ids': nyc_road_ids,
+            'road_names': nyc_road_names,
             'recent_months': months[-keep:],
-            'recent_crashes': crashes[-keep:, : len(shanghai_roads)],
-            'recent_injured': injured[-keep:, : len(shanghai_roads)],
+            'recent_crashes': crashes[-keep:, :top_k],
+            'recent_injured': injured[-keep:, :top_k],
             'trained_at': trained_at,
         },
         CHECKPOINT_PATH,
@@ -468,25 +468,25 @@ class AccidentForecastService:
         self._ensure_loaded()
         import torch
 
-        from app.services import road_network
-
         assert self._ckpt is not None
         ckpt = self._ckpt
-        rid_index = {rid: i for i, rid in enumerate(ckpt['road_ids'])}
-        segments = [s for s in road_network.list_segments() if road_ids is None or s.id in road_ids]
-        if not segments:
+        all_ids: list[str] = list(ckpt['road_ids'])
+        all_names: list[str] = list(ckpt.get('road_names') or ckpt.get('source_roads') or all_ids)
+        selected = [
+            (i, rid, rname)
+            for i, (rid, rname) in enumerate(zip(all_ids, all_names))
+            if road_ids is None or rid in road_ids or rname in road_ids
+        ]
+        if not selected:
             return []
 
         months: list[str] = list(ckpt['recent_months'])
         future_months = _next_months(months[-1], HORIZON_MONTHS)
         crashes_mat: np.ndarray = np.asarray(ckpt['recent_crashes'], dtype=np.float32)
         injured_mat: np.ndarray = np.asarray(ckpt['recent_injured'], dtype=np.float32)
-        scales: np.ndarray = np.asarray(ckpt['scales'], dtype=np.float32)
-        source_roads: list[str] = list(ckpt['source_roads'])
 
         seqs, statics, priors, meta = [], [], [], []
-        for seg in segments:
-            idx = rid_index.get(seg.id, 0)
+        for idx, rid, rname in selected:
             c_all = crashes_mat[:, idx]
             i_all = injured_mat[:, idx]
             c_win = c_all[-HISTORY_MONTHS:]
@@ -497,7 +497,7 @@ class AccidentForecastService:
             seqs.append(np.stack([c_win / sc, i_win / sc], axis=-1))
             statics.append(_month_static(months[-1], math.log1p(sc) / 6.0))
             priors.append(prior / sc)
-            meta.append((seg, idx, c_all, i_all, sc, seasonal, ma3))
+            meta.append((rid, rname, c_all, i_all, sc, seasonal, ma3))
 
         with torch.no_grad():
             pred_norm = self._model(
@@ -507,7 +507,7 @@ class AccidentForecastService:
             ).numpy()
 
         results = []
-        for (seg, idx, c_all, i_all, sc, seasonal, ma3), y_norm in zip(meta, pred_norm):
+        for (rid, rname, c_all, i_all, sc, seasonal, ma3), y_norm in zip(meta, pred_norm):
             y = np.maximum(0.0, y_norm * sc)
             last_year_avg = float(np.mean(c_all[-12:]))
             next1m = float(y[0])
@@ -519,9 +519,9 @@ class AccidentForecastService:
             risk = _risk_level(next1m, last_year_avg)
 
             results.append({
-                'roadId': seg.id,
-                'roadName': seg.name,
-                'sourceRoadName': source_roads[idx],
+                'roadId': rid,
+                'roadName': rname,
+                'sourceRoadName': rname,
                 'dataSource': 'nypd_collisions',
                 'lastMonth': months[-1],
                 'lastMonthCrashes': int(round(float(c_all[-1]))),
@@ -552,10 +552,10 @@ class AccidentForecastService:
         metrics = load_json(METRICS_PATH) or {}
         return {
             'key': 'accident',
-            'title': '路段历史事故数量预测',
+            'title': '纽约路段历史事故数量预测',
             'ready': CHECKPOINT_PATH.exists() and torch_available(),
             'trainedAt': metrics.get('trainedAt'),
-            'architecture': metrics.get('architecture', 'GRU + 季节先验残差'),
+            'architecture': metrics.get('architecture', 'GRU + 近期先验残差'),
             'parameters': metrics.get('parameters'),
             'dataSource': (metrics.get('data') or {}).get('source', 'nypd_collisions'),
             'summary': {

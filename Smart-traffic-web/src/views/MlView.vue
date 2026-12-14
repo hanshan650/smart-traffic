@@ -374,7 +374,7 @@ onBeforeUnmount(stopPolling)
 
         <div class="mcard">
           <div class="mcard-head">
-            <strong>② 路段历史事故数量预测</strong>
+            <strong>② 纽约路段事故数量预测</strong>
             <span class="badge" :class="status?.models.accident.ready ? 'badge-ok' : 'badge-warn'">
               {{ status?.models.accident.ready ? '● 已就绪 · NYPD 2015–2025' : '○ 未训练' }}
             </span>
@@ -401,7 +401,7 @@ onBeforeUnmount(stopPolling)
           短时车流量预测（PeMS08）
         </button>
         <button :class="{ active: tab === 'accident' }" @click="tab = 'accident'">
-          历史事故数量预测（NYPD 2015–2025）
+          纽约路段事故预测（NYPD 2015–2025）
         </button>
       </div>
 
@@ -624,14 +624,14 @@ onBeforeUnmount(stopPolling)
           <div class="two-col">
             <section class="panel">
               <div class="panel-title">
-                <span>⚠ 路段未来事故数量预测（未来 1 / 3 / 6 个月）</span>
-                <span class="text-faint small">单位：起</span>
+                <span>⚠ 纽约高发路段事故数量预测（未来 1 / 3 / 6 个月）</span>
+                <span class="text-faint small">Top 20 · 单位：起</span>
               </div>
               <div class="table-wrap scroll-y">
                 <table class="table clickable">
                   <thead>
                     <tr>
-                      <th>路段</th>
+                      <th>纽约路段</th>
                       <th>近1年月均</th>
                       <th>下月预测</th>
                       <th>未来3月</th>
@@ -671,7 +671,7 @@ onBeforeUnmount(stopPolling)
               <div class="panel-title">
                 <span>
                   📉 {{ selectedAccRoad.roadName }}
-                  <span class="text-faint small mono">· 样本路段 {{ selectedAccRoad.sourceRoadName }}</span>
+                  <span class="text-faint small mono">· NYPD 真实月度记录</span>
                 </span>
                 <label class="toggle small text-dim">
                   <input v-model="showBaselines" type="checkbox" />
