@@ -111,6 +111,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '事故识别算法', icon: '⚡' },
       },
       {
+        path: 'ml',
+        name: 'ml',
+        component: () => import('@/views/MlView.vue'),
+        meta: { title: '智能预测与机器学习', icon: '✦' },
+      },
+      {
         path: 'dispatch',
         name: 'dispatch',
         component: () => import('@/views/DispatchView.vue'),

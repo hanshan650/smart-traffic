@@ -6,6 +6,8 @@
  */
 import { http } from './client'
 import type {
+  AccidentMetricsResponse,
+  AccidentScoringMode,
   AlgorithmConfig,
   AlgorithmInfo,
   AmapRoute,
@@ -19,12 +21,16 @@ import type {
   DispatchStrategy,
   EventListResponse,
   EventReviewPayload,
+  FlowForecastResponse,
+  FlowMetricsResponse,
   FlowResult,
   HealthStatus,
   Incident,
   IncidentListResponse,
   IncidentStats,
   LookupAuditEntry,
+  MlStatusResponse,
+  MlTrainJob,
   ModelStatus,
   Officer,
   OfficerListResponse,
@@ -268,9 +274,11 @@ export const accidentApi = {
       .then((r) => r.data),
 
   /** 运行合成轨迹仿真（无需真实事故视频） */
-  simulate: (scenarioKey: string) =>
+  simulate: (scenarioKey: string, scoringMode: AccidentScoringMode = 'hybrid') =>
     http
-      .post<SimulationResult>('/accident/simulate', null, { params: { scenario: scenarioKey } })
+      .post<SimulationResult>('/accident/simulate', null, {
+        params: { scenario: scenarioKey, scoringMode },
+      })
       .then((r) => r.data),
 
   /** 抓取实时片段并分析（同步阻塞，耗时数秒到数十秒） */
@@ -281,6 +289,7 @@ export const accidentApi = {
     roadId?: string
     latitude?: number
     longitude?: number
+    scoringMode?: AccidentScoringMode
   }) =>
     http
       .post<AnalyzeResult>('/accident/analyze', null, { params, timeout: 180000 })
@@ -494,4 +503,36 @@ export const surveillanceApi = {
         stats: { total: number; byOutcome: Record<string, number>; bySource: Record<string, number> }
       }>('/surveillance/audits', { params })
       .then((r) => r.data),
+}
+
+// ==========================================================================
+// 机器学习（流量预测 + 事故判别）
+// ==========================================================================
+
+export const mlApi = {
+  status: () => http.get<MlStatusResponse>('/ml/status').then((r) => r.data),
+
+  flowForecast: (roadIds?: string[]) =>
+    http
+      .get<FlowForecastResponse>('/ml/flow/forecast', {
+        params: roadIds?.length ? { roadIds: roadIds.join(',') } : undefined,
+      })
+      .then((r) => r.data),
+
+  flowMetrics: () => http.get<FlowMetricsResponse>('/ml/flow/metrics').then((r) => r.data),
+
+  accidentMetrics: () =>
+    http.get<AccidentMetricsResponse>('/ml/accident/metrics').then((r) => r.data),
+
+  train: (target: 'all' | 'flow' | 'accident' = 'all') =>
+    http
+      .post<{ success: boolean; started: boolean; message: string; training: MlTrainJob }>(
+        '/ml/train',
+        null,
+        { params: { target } },
+      )
+      .then((r) => r.data),
+
+  trainStatus: () =>
+    http.get<{ success: boolean; training: MlTrainJob }>('/ml/train/status').then((r) => r.data),
 }

@@ -44,6 +44,7 @@ export const NAV_ITEMS: NavItem[] = [
   { name: 'wall', path: '/wall', label: '实时监控', icon: '▦', roles: READABLE },
   { name: 'map', path: '/map', label: '地图态势', icon: '◉', roles: READABLE },
   { name: 'accident', path: '/accident', label: '事故识别', icon: '⚡', roles: READABLE },
+  { name: 'ml', path: '/ml', label: '智能预测', icon: '✦', roles: READABLE },
   { name: 'dispatch', path: '/dispatch', label: '警情调度', icon: '⚑', roles: READABLE },
   { name: 'surveillance', path: '/surveillance', label: '违停监控', icon: '⊙', roles: READABLE },
   { name: 'reports', path: '/reports', label: '民众上报', icon: '✉', roles: READABLE },

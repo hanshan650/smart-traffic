@@ -136,7 +136,10 @@ class AccidentConfig:
     vote_window: int = 5
     vote_min_hits: int = 2
 
-    def to_dict(self) -> dict[str, float]:
+    # ---- L2 融合模式：rule（纯规则）/ ml（MLP 模型）/ hybrid（规则 + MLP 各半）----
+    scoring_mode: str = 'hybrid'
+
+    def to_dict(self) -> dict[str, object]:
         return {
             'iouThreshold': self.iou_threshold,
             'centerDistanceThreshold': self.center_distance_threshold,
@@ -152,6 +155,7 @@ class AccidentConfig:
             'scoreThreshold': self.score_threshold,
             'minTrackAge': self.min_track_age,
             'analysisWindow': self.analysis_window,
+            'scoringMode': self.scoring_mode,
         }
 
 
@@ -415,7 +419,7 @@ def evaluate_pair(
         return None
 
     # ---- 融合评分 ----
-    score = (
+    rule_score = (
         contact_val * config.weight_contact
         + speed_val * config.weight_speed_drop
         + ttc_val * config.weight_ttc
@@ -424,7 +428,34 @@ def evaluate_pair(
 
     # 弱势交通参与者折减
     if any(name in VULNERABLE_CLASSES for name in classes):
-        score *= config.vulnerable_penalty
+        rule_score *= config.vulnerable_penalty
+
+    score = rule_score
+    ml_evidence: CriterionEvidence | None = None
+    if config.scoring_mode in ('ml', 'hybrid'):
+        from app.ml.accident_classifier import calibrate, get_scorer, predict_pair
+
+        ml_prob = predict_pair(track_a, track_b, all_tracks or [track_a, track_b], config)
+        if ml_prob is not None:
+            ml_cal = calibrate(ml_prob, config.score_threshold)
+            if any(name in VULNERABLE_CLASSES for name in classes):
+                ml_cal *= config.vulnerable_penalty
+            if config.scoring_mode == 'ml':
+                score = ml_cal
+                ml_weight = 1.0
+            else:
+                score = 0.5 * rule_score + 0.5 * ml_cal
+                ml_weight = 0.5
+            ml_threshold = get_scorer().threshold
+            ml_evidence = CriterionEvidence(
+                name='ml_classifier',
+                label='MLP 碰撞概率',
+                raw_value=ml_prob,
+                threshold=ml_threshold,
+                score=ml_cal,
+                weight=ml_weight,
+                triggered=ml_prob >= ml_threshold,
+            )
 
     # ---- 组装证据链 ----
     evidences = [
@@ -465,6 +496,8 @@ def evaluate_pair(
             triggered=heading_val > 0.0,
         ),
     ]
+    if ml_evidence is not None:
+        evidences.append(ml_evidence)
 
     candidate = AccidentCandidate(
         score=max(0.0, min(score, 1.0)),
@@ -782,8 +815,18 @@ class AccidentDetector:
 
     def describe(self) -> dict[str, object]:
         """算法参数与当前状态，供 API 与前端展示。"""
+        from app.ml.accident_classifier import get_scorer
+
+        ml_available = get_scorer().available
+        effective_mode = (
+            self.config.scoring_mode
+            if (self.config.scoring_mode == 'rule' or ml_available)
+            else 'rule'
+        )
         return {
             'config': self.config.to_dict(),
+            'scoringMode': effective_mode,
+            'mlAvailable': ml_available,
             'confirmer': {
                 'type': self.confirmer.__class__.__name__,
                 'window': self.config.vote_window,

@@ -8,6 +8,7 @@ from app.api.v1 import (
     detection,
     events,
     incidents,
+    ml,
     officers,
     public,
     reports,
@@ -25,6 +26,7 @@ api_router.include_router(system.router)
 api_router.include_router(video.router)
 api_router.include_router(detection.router)
 api_router.include_router(accident.router)
+api_router.include_router(ml.router)
 api_router.include_router(events.router)
 api_router.include_router(roads.router)
 api_router.include_router(officers.router)

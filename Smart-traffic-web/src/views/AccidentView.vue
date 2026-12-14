@@ -21,6 +21,7 @@ import { describeError } from '@/api/client'
 import { useVideoStore } from '@/stores/video'
 import type {
   AccidentCandidate,
+  AccidentScoringMode,
   AlgorithmInfo,
   AnalyzeResult,
   ScenarioInfo,
@@ -39,6 +40,7 @@ const scenarios = ref<ScenarioInfo[]>([])
 // ---------------------------------------------------------------- 仿真状态
 
 const scenario = ref('collision')
+const scoringMode = ref<AccidentScoringMode>('hybrid')
 const simulating = ref(false)
 const simulation = ref<SimulationResult | null>(null)
 const simError = ref('')
@@ -114,7 +116,7 @@ async function runSimulation(): Promise<void> {
   simulating.value = true
   simError.value = ''
   try {
-    simulation.value = await accidentApi.simulate(scenario.value)
+    simulation.value = await accidentApi.simulate(scenario.value, scoringMode.value)
   } catch (error) {
     simulation.value = null
     simError.value = describeError(error).message
@@ -132,6 +134,7 @@ async function runAnalysis(): Promise<void> {
       cameraNum: cameraNum.value,
       source: videoStore.currentSourceKey,
       frameCount: frameCount.value,
+      scoringMode: scoringMode.value,
     })
   } catch (error) {
     analysis.value = null
@@ -212,6 +215,11 @@ onMounted(async () => {
         </div>
 
         <div class="actions">
+          <select v-model="scoringMode" class="input mode-select" @change="runSimulation">
+            <option value="hybrid">L2 融合：规则 + MLP（推荐）</option>
+            <option value="ml">L2 评分：纯 MLP 模型</option>
+            <option value="rule">L2 评分：原规则线性加权</option>
+          </select>
           <button class="btn btn-primary" :disabled="simulating" @click="runSimulation">
             {{ simulating ? '分析中…' : '▶ 运行仿真' }}
           </button>

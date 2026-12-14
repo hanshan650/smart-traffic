@@ -108,9 +108,10 @@ WRITE_RULES: list[tuple[str, frozenset]] = [
     (r'^/api/v1/incidents', frozenset({Role.ADMIN.value, Role.DISPATCHER.value})),
     # 违停告警处置与巡检开关
     (r'^/api/v1/surveillance', frozenset({Role.ADMIN.value, Role.DISPATCHER.value})),
-    # 检测/事故分析：会占用 CPU，但属日常使用，值班员可用
+    # 检测/事故分析/模型训练：会占用 CPU，但属日常使用，值班员可用
     (r'^/api/v1/detection', frozenset({Role.ADMIN.value, Role.DISPATCHER.value})),
     (r'^/api/v1/accident', frozenset({Role.ADMIN.value, Role.DISPATCHER.value})),
+    (r'^/api/v1/ml', frozenset({Role.ADMIN.value, Role.DISPATCHER.value})),
 ]
 
 # --------------------------------------------------------------------------

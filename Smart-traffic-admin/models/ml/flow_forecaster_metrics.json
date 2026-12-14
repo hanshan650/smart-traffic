@@ -1,0 +1,193 @@
+{
+  "model": "flow_forecaster",
+  "title": "路段短时交通流预测",
+  "trainedAt": "2026-12-14T16:11:09",
+  "durationSeconds": 69.9,
+  "architecture": "GRU(48) + MLP(64) 残差于历史均值先验",
+  "parameters": 12620,
+  "task": {
+    "stepMinutes": 5,
+    "historySteps": 24,
+    "horizonSteps": 12,
+    "target": "路段饱和度 V/C"
+  },
+  "data": {
+    "source": "synthetic",
+    "description": "日周期需求 + AR(1) 扰动 + 泊松突发事件 + BPR 速度模型",
+    "segments": 13,
+    "days": 35,
+    "split": {
+      "train": 25,
+      "val": 5,
+      "test": 5
+    },
+    "samples": {
+      "train": 46657,
+      "val": 6240,
+      "test": 6240
+    }
+  },
+  "methods": {
+    "gru": "GRU + HA 残差（本文）",
+    "persistence": "持续性基线",
+    "historicalAverage": "历史均值基线"
+  },
+  "overall": {
+    "gru": {
+      "mae": 0.02597,
+      "rmse": 0.04879,
+      "mape": 6.287
+    },
+    "persistence": {
+      "mae": 0.06576,
+      "rmse": 0.11315,
+      "mape": 18.82
+    },
+    "historicalAverage": {
+      "mae": 0.03314,
+      "rmse": 0.05917,
+      "mape": 7.721
+    }
+  },
+  "horizons": [
+    {
+      "minutes": 15,
+      "gru": {
+        "mae": 0.02176,
+        "rmse": 0.04257,
+        "mape": 5.36,
+        "levelAccuracy": 0.9316
+      },
+      "persistence": {
+        "mae": 0.03652,
+        "rmse": 0.06095,
+        "mape": 10.275,
+        "levelAccuracy": 0.8909
+      },
+      "historicalAverage": {
+        "mae": 0.03304,
+        "rmse": 0.05943,
+        "mape": 7.689,
+        "levelAccuracy": 0.8939
+      }
+    },
+    {
+      "minutes": 30,
+      "gru": {
+        "mae": 0.02714,
+        "rmse": 0.05133,
+        "mape": 6.504,
+        "levelAccuracy": 0.9146
+      },
+      "persistence": {
+        "mae": 0.06297,
+        "rmse": 0.10131,
+        "mape": 18.066,
+        "levelAccuracy": 0.8296
+      },
+      "historicalAverage": {
+        "mae": 0.03304,
+        "rmse": 0.05943,
+        "mape": 7.688,
+        "levelAccuracy": 0.8939
+      }
+    },
+    {
+      "minutes": 60,
+      "gru": {
+        "mae": 0.03086,
+        "rmse": 0.05612,
+        "mape": 7.315,
+        "levelAccuracy": 0.9016
+      },
+      "persistence": {
+        "mae": 0.11056,
+        "rmse": 0.17029,
+        "mape": 32.479,
+        "levelAccuracy": 0.7522
+      },
+      "historicalAverage": {
+        "mae": 0.03305,
+        "rmse": 0.05943,
+        "mape": 7.692,
+        "levelAccuracy": 0.8939
+      }
+    }
+  ],
+  "improvement": {
+    "vsPersistence": 60.51,
+    "vsHistoricalAverage": 21.64
+  },
+  "trainingCurve": [
+    {
+      "epoch": 1,
+      "trainLoss": 0.018331,
+      "valMae": 0.03328
+    },
+    {
+      "epoch": 2,
+      "trainLoss": 0.01345,
+      "valMae": 0.02836
+    },
+    {
+      "epoch": 3,
+      "trainLoss": 0.012436,
+      "valMae": 0.02888
+    },
+    {
+      "epoch": 4,
+      "trainLoss": 0.012199,
+      "valMae": 0.02785
+    },
+    {
+      "epoch": 5,
+      "trainLoss": 0.011887,
+      "valMae": 0.02734
+    },
+    {
+      "epoch": 6,
+      "trainLoss": 0.011879,
+      "valMae": 0.02788
+    },
+    {
+      "epoch": 7,
+      "trainLoss": 0.011713,
+      "valMae": 0.02696
+    },
+    {
+      "epoch": 8,
+      "trainLoss": 0.011602,
+      "valMae": 0.02738
+    },
+    {
+      "epoch": 9,
+      "trainLoss": 0.011566,
+      "valMae": 0.0269
+    },
+    {
+      "epoch": 10,
+      "trainLoss": 0.011522,
+      "valMae": 0.02728
+    },
+    {
+      "epoch": 11,
+      "trainLoss": 0.011467,
+      "valMae": 0.02695
+    },
+    {
+      "epoch": 12,
+      "trainLoss": 0.011438,
+      "valMae": 0.02669
+    },
+    {
+      "epoch": 13,
+      "trainLoss": 0.011425,
+      "valMae": 0.02684
+    },
+    {
+      "epoch": 14,
+      "trainLoss": 0.011389,
+      "valMae": 0.02669
+    }
+  ]
+}

@@ -893,6 +893,176 @@ export interface SnapshotPayload {
 }
 
 // ==========================================================================
+// 机器学习（流量预测 + 事故候选判别）
+// ==========================================================================
+
+export type AccidentScoringMode = 'rule' | 'ml' | 'hybrid'
+
+export interface MlThresholdBand {
+  level: CongestionLevel
+  label: string
+  min: number
+  max: number | null
+}
+
+export interface MlTrainJob {
+  running: boolean
+  target: string | null
+  stage: string
+  progress: number
+  startedAt: string | null
+  finishedAt: string | null
+  error: string
+}
+
+export interface MlModelBrief {
+  key: string
+  title: string
+  ready: boolean
+  trainedAt?: string | null
+  architecture: string
+  parameters?: number | null
+  summary: Record<string, unknown>
+}
+
+export interface MlStatusResponse {
+  success: boolean
+  torchAvailable: boolean
+  models: {
+    flow: MlModelBrief
+    accident: MlModelBrief
+  }
+  thresholds: MlThresholdBand[]
+  training: MlTrainJob
+}
+
+export interface FlowPoint {
+  time: string
+  vc: number
+  speedKmh: number
+  level: CongestionLevel
+  persistence?: number
+  historicalAverage?: number
+}
+
+export interface FlowHorizonItem {
+  minutes: number
+  vc: number
+  level: CongestionLevel
+  speedKmh: number
+}
+
+export interface RoadFlowForecast {
+  roadId: string
+  roadName: string
+  lanes: number
+  speedLimit: number
+  current: { vc: number; level: CongestionLevel; speedKmh: number }
+  horizons: FlowHorizonItem[]
+  trend: 'rising' | 'falling' | 'stable'
+  history: FlowPoint[]
+  forecast: FlowPoint[]
+  dataSource: string
+  liveCalibrated: boolean
+}
+
+export interface FlowForecastResponse {
+  success: boolean
+  generatedAt: string
+  thresholds: MlThresholdBand[]
+  count: number
+  items: RoadFlowForecast[]
+}
+
+export interface RegressionMetric {
+  mae: number
+  rmse: number
+  mape: number
+  levelAccuracy?: number
+}
+
+export interface FlowMetricsResponse {
+  success: boolean
+  model: string
+  title: string
+  trainedAt: string
+  durationSeconds: number
+  architecture: string
+  parameters: number
+  task: { stepMinutes: number; historySteps: number; horizonSteps: number; target: string }
+  data: {
+    source: string
+    description: string
+    segments: number
+    days: number
+    split: { train: number; val: number; test: number }
+    samples: { train: number; val: number; test: number }
+  }
+  methods: Record<string, string>
+  overall: Record<string, RegressionMetric>
+  horizons: ({ minutes: number } & Record<string, RegressionMetric>)[]
+  improvement: { vsPersistence: number; vsHistoricalAverage: number }
+  trainingCurve: { epoch: number; trainLoss: number; valMae: number }[]
+}
+
+export interface BinaryMetric {
+  threshold: number
+  precision: number
+  recall: number
+  f1: number
+  accuracy: number
+  falsePositiveRate: number
+  auc: number | null
+  confusion: { tp: number; fp: number; fn: number; tn: number }
+  support: { positive: number; negative: number }
+}
+
+export interface EventKindStat {
+  kind: string
+  label: string
+  positive: boolean
+  total: number
+  alarmed: number
+  rate: number
+}
+
+export interface EventLevelMetric {
+  detectionRate: number
+  falseAlarmRate: number
+  precision: number
+  f1: number
+  meanDelayFrames: number | null
+  confusion: { tp: number; fp: number; fn: number; tn: number }
+  byKind: EventKindStat[]
+}
+
+export interface AccidentMetricsResponse {
+  success: boolean
+  model: string
+  title: string
+  trainedAt: string
+  durationSeconds: number
+  architecture: string
+  parameters: number
+  threshold: number
+  features: { key: string; label: string }[]
+  data: {
+    source: string
+    description: string
+    kinds: { kind: string; label: string; positive: boolean }[]
+    episodes: { train: number; val: number; test: number }
+    samples: { train: number; val: number; test: number; trainPositive: number }
+  }
+  methods: Record<string, string>
+  frameLevel: Record<string, BinaryMetric>
+  roc: Record<string, { fpr: number; tpr: number }[]>
+  featureImportance: { key: string; label: string; auc_drop: number }[]
+  eventLevel: Record<string, EventLevelMetric>
+  eventModes: Record<string, string>
+  trainingCurve: { epoch: number; valAuc: number }[]
+}
+
+// ==========================================================================
 // 展示辅助
 // ==========================================================================
 

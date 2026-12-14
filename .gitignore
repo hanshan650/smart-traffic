@@ -76,6 +76,8 @@ pnpm-debug.log*
 # ==========================================================================
 *.pt
 *.pth
+# 轻量自研 ML 模型（< 100 KB）随仓库保留，clone 后开箱即可推理
+!Smart-traffic-admin/models/ml/*.pt
 *.onnx
 *.engine
 *.torchscript

@@ -11,12 +11,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 
-import { roadApi } from '@/api'
+import { mlApi, roadApi } from '@/api'
 import { describeError } from '@/api/client'
 import { CONGESTION_COLOR, CONGESTION_LABEL } from '@/types/api'
-import type { AmapRoute, RoadNetwork } from '@/types/api'
+import type { AmapRoute, RoadFlowForecast, RoadNetwork } from '@/types/api'
 
 const network = ref<RoadNetwork | null>(null)
+const forecastMap = ref<Record<string, RoadFlowForecast>>({})
 const loading = ref(true)
 const error = ref('')
 
@@ -89,6 +90,16 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+  try {
+    const res = await mlApi.flowForecast()
+    const map: Record<string, RoadFlowForecast> = {}
+    for (const item of res.items) {
+      map[item.roadId] = item
+    }
+    forecastMap.value = map
+  } catch {
+    /* 预测模型未就绪时静默降级，不影响路网台账 */
+  }
 })
 </script>
 
@@ -143,7 +154,8 @@ onMounted(async () => {
                 <th>长度</th>
                 <th>限速</th>
                 <th>车道</th>
-                <th>状态</th>
+                <th>当前状态</th>
+                <th>+30m 预测</th>
               </tr>
             </thead>
             <tbody>
@@ -158,9 +170,23 @@ onMounted(async () => {
                     ● {{ CONGESTION_LABEL[road.congestionLevel] }}
                   </span>
                 </td>
+                <td>
+                  <template v-if="forecastMap[road.id]?.horizons[1]">
+                    <span
+                      class="badge mono"
+                      :style="{
+                        color: CONGESTION_COLOR[forecastMap[road.id]!.horizons[1]!.level],
+                      }"
+                    >
+                      {{ CONGESTION_LABEL[forecastMap[road.id]!.horizons[1]!.level] }}
+                      ({{ forecastMap[road.id]!.horizons[1]!.vc.toFixed(2) }})
+                    </span>
+                  </template>
+                  <span v-else class="text-faint">—</span>
+                </td>
               </tr>
               <tr v-if="!roads.length">
-                <td colspan="6" class="text-faint">没有匹配的路段</td>
+                <td colspan="7" class="text-faint">没有匹配的路段</td>
               </tr>
             </tbody>
           </table>
