@@ -5,7 +5,7 @@ REM  双击本文件即可运行；关闭窗口即停止服务。
 REM  需先启动后端（start-backend.bat）。
 REM ============================================================
 chcp 65001 > nul
-cd /d "%~dp0frontend"
+cd /d "%~dp0Smart-traffic-web"
 
 if not exist "node_modules" (
     echo [提示] 未找到 node_modules，正在安装依赖...

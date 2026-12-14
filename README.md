@@ -6,6 +6,8 @@
 > **实时视频源：河南高速云视频** ｜ **路网与地图：上海市**（两者分区域展示，互不影响）
 >
 > 一套后端、两套前端：**警务端**（监控室大屏）与**民众端**（手机）
+>
+> 变更记录见 [CHANGELOG.md](CHANGELOG.md)（含每条的代码位置、兼容性影响与验证命令）
 
 ---
 
@@ -13,9 +15,10 @@
 
 ```
 smart-traffic/
-├── backend/                          # FastAPI 后端
+├── Smart-traffic-admin/              # FastAPI 后端
 │   ├── .venv/                        # Python 3.12 虚拟环境（不入库）
 │   ├── requirements.txt
+│   ├── Dockerfile                    # 后端镜像（CPU 版 torch + ffmpeg）
 │   ├── .env.example                  # 环境变量样例（脱敏模板）
 │   ├── yolov8n.pt / yolov8s.pt       # 模型权重（不入库，见 README 指引）
 │   ├── static/uploads/               # 抓帧产物（不入库，含隐私画面）
@@ -51,7 +54,7 @@ smart-traffic/
 │       │   └── demo_data_service.py  # 演示数据（接入真实数据后自动失效）
 │       └── api/v1/                   # 见「四、接口一览」
 │
-├── frontend/                         # Vue 3 前端
+├── Smart-traffic-web/                # Vue 3 前端
 │   ├── vite.config.ts                # API / WS 代理 + PWA 配置
 │   ├── public/icons/                 # PWA 图标（由脚本生成，改配色重跑）
 │   ├── scripts/                      # 图标生成与离线验证脚本
@@ -95,9 +98,13 @@ smart-traffic/
 │
 ├── docs/
 │   ├── 视频源说明.md                  # 各地监控源可用性调研
+│   ├── 高清视频数据获取.md            # 高清素材：数据集选型、导入、合规
+│   ├── 中国道路对照实验.md            # UA-DETRAC 跨源评测方案与口径
 │   ├── 模型选型实验.md                # ★ 检测参数标定与模型选型实测报告
 │   └── 车牌识别可行性.md              # ★ 为什么当前分辨率下车牌读不出来
 │
+├── docker-compose.yml                # 容器编排：mongo / redis / backend / frontend
+├── .env.docker.example               # 容器配置样例（复制为 .env）
 ├── start-backend.bat
 └── start-frontend.bat
 ```
@@ -119,6 +126,7 @@ smart-traffic/
 | `probe_redis_timing.py` | Redis 各原语耗时（确认无阻塞） |
 | `probe_resolution.py` / `probe_plate_pixels.py` | 上游分辨率与车牌可读性实测 |
 | `compare_detectors.py` / `compare_yolo_detr.py` | 模型与推理尺寸对比 |
+| `maintenance.py` | 清理过期抓帧产物（默认预览，`--apply` 才删） |
 
 前端：`npm run verify:route`（地理与路段判定 21 项）、`npm run verify:pwa`（构建产物的缓存规则）。
 
@@ -130,7 +138,7 @@ smart-traffic/
 
 | 组件 | 版本 | 说明 |
 |------|------|------|
-| Python | 3.12 | 虚拟环境已创建于 `backend/.venv` |
+| Python | 3.12 | 虚拟环境已创建于 `Smart-traffic-admin/.venv` |
 | Node.js | 18+ | 前端构建 |
 | MongoDB | 4.0+ | 必需，检测记录与事件持久化 |
 | Redis | 6.0+ | 可选，未启动时自动降级 |
@@ -173,9 +181,22 @@ npm run dev
 | key | 名称 | 状态 |
 |-----|------|------|
 | `henan` | 河南高速云视频 | ✅ 可用（默认） |
+| `offline` | 本地高清视频 | ✅ 可用（上游不可用时兜底） |
 | `shanghai` | 上海城市道路监控 | ❌ 仅保留接入位 |
 
-切换方式：修改 `backend/.env` 的 `VIDEO_SOURCE`。
+切换方式：修改 `Smart-traffic-admin/.env` 的 `VIDEO_SOURCE`。
+
+**离线视频源**：把本地视频文件放进 `Smart-traffic-admin/data/videos/`，即可当作摄像头使用，
+支持 1080P 原生播放（Range 拖动）与抽帧检测。用途有两个——上游直播平台断流时兜底，
+以及答辩时播放已归档的高清片段。导入命令：
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe scripts\ingest_videos.py D:\data\clips --max-seconds 60
+```
+
+高清数据集选型与许可证说明见 [`docs/高清视频数据获取.md`](docs/高清视频数据获取.md)。
+公开直播平台只转出子码流（实测抽帧仅 352×288），这是引入离线源的直接原因。
 
 **上海视频源为保留接入位**：上海交警与市交通委未开放公开监控视频接口，
 调用其取流接口会返回 HTTP 503 + 明确的 `hint`，前端据此展示提示而非崩溃。
@@ -240,7 +261,7 @@ AI 检出 → 事件落库(PENDING) → 弹窗置顶 → 值班员处置
 | MongoDB 未启动 | 检测记录、事件不可用 | 检测结果仍正常返回，健康检查标 `degraded` |
 | Redis 未启动 | 缓存与限流失效 | **预检后立即跳过**，不再阻塞（见下） |
 | ultralytics 未安装 | 检测与实时分析不可用 | 返回 503 + 安装指引，其余功能正常 |
-| 缺少 `yolov8n.pt` 权重 | 同上 | 提示下载地址；**权重需放在 `backend/` 目录** |
+| 缺少 `yolov8n.pt` 权重 | 同上 | 提示下载地址；**权重需放在 `Smart-traffic-admin/` 目录** |
 | ffmpeg 未安装 | — | 三级降级：ffmpeg → OpenCV 直连 → HLS 分片离线解码 |
 | 高德 Key 未配置 | 地图空白 | 提示配置位置，其余功能正常 |
 | 浏览器不支持定位 | 无法判断"我在哪" | 引导手动选择路段，路况照常可看 |
@@ -440,6 +461,48 @@ adb reverse tcp:5174 tcp:5174
 
 ---
 
+### 3.12 日志、错误定位与数据保留
+
+**默认只记异常与慢请求**（4xx/5xx、超过 `LOG_SLOW_REQUEST_MS`）。全部请求走
+`DEBUG` —— uvicorn 自己已打访问日志，重复记录只会淹没关键行。
+
+每个请求带 `X-Request-ID`（响应头同名字段）。前端 500 弹窗里的错误编号就是它 ——
+**后端不再把异常文本返回给客户端**（会泄露内部路径与连接串），
+`DEBUG=false` 时只返回固定文案 + 编号，运维按号在日志里 grep 到完整堆栈。
+`DEBUG=true` 仍保留原始信息，本地调试不受影响。
+
+```
+09:21:46 INFO  [-] app.boot: MongoDB 已连接，索引就绪
+09:21:55 INFO  [-] app.boot: YOLO 模型就绪：yolov8s.pt
+09:21:57 WARNING [9d66de9b…] app.access: 慢请求 GET /api/v1/events -> 200（1840ms）
+```
+
+`LOG_FORMAT=json` 可切换为一行一个 JSON，便于采集到 ELK / Loki。
+
+**数据保留**分两处，缺一不可：
+
+| 对象 | 机制 | 配置 |
+|------|------|------|
+| `detections` 集合 | MongoDB TTL 索引自动过期 | `DETECTION_RETENTION_DAYS=30`（0 = 永久） |
+| 上传目录里的抓帧 | `scripts/maintenance.py` 按 mtime 清理 | `UPLOAD_RETENTION_DAYS=7` |
+
+```powershell
+# 预览（默认，不删任何东西）
+.venv\Scripts\python.exe scripts\maintenance.py
+# 执行
+.venv\Scripts\python.exe scripts\maintenance.py --apply
+```
+
+清理**只删算法产物**（`frame_` / `frames_` / `upload_` / `snapshot_`）。
+`citizen_` 上报照片被 `citizen_reports` 引用，刻意排除在清理范围外。
+
+**推理已串行化**（`detector._INFER_LOCK`）。接口线程池与违停巡检线程会同时
+调用同一个 ultralytics 模型，而它不是线程安全的：并发时 CPU 相互抢占，
+单帧耗时从 200ms 涨到数秒，巡检轮次因此频繁超时。串行后排队超过 200ms
+会记一条 WARNING，这也是"接口变慢"时的第一手证据。
+
+---
+
 ## 四、接口一览
 
 共 **73 个接口**，分 12 组。完整定义见 `/docs`（Swagger UI）。
@@ -517,7 +580,7 @@ adb reverse tcp:5174 tcp:5174
 | PUT | `/api/v1/officers/{id}/location` | 上报警员实时位置（GCJ-02） |
 | DELETE | `/api/v1/officers/{id}` | 删除警员 |
 
-位置更新后通过 WebSocket `officer:update` 广播，仪表盘统计、警员页与地图警员图层同步刷新。浏览器定位权限封装在 `frontend/src/utils/locationPermission.ts`，后续接入终端定位时只需替换该实现。
+位置更新后通过 WebSocket `officer:update` 广播，仪表盘统计、警员页与地图警员图层同步刷新。浏览器定位权限封装在 `Smart-traffic-web/src/utils/locationPermission.ts`，后续接入终端定位时只需替换该实现。
 
 ### 警情调度
 
@@ -643,7 +706,75 @@ curl -X POST http://127.0.0.1:8000/api/v1/demo/seed
 
 ---
 
-## 八、合规声明
+## 八、容器化部署
+
+四个容器，**只对外暴露一个端口**。后端、MongoDB、Redis 都在内部网络，
+不映射到宿主机 —— 既避免本地 27017 端口冲突，也不会把无认证的 MongoDB
+暴露到局域网。
+
+```
+宿主机 :8080 ──► frontend (nginx)
+                    ├─ /            静态 SPA（含 PWA）
+                    ├─ /api/*       反代 → backend:8000
+                    ├─ /api/v1/ws   WebSocket 升级
+                    └─ /static/*    检测快照 / 上报照片
+                 backend ──► mongo / redis（compose 内部网络）
+```
+
+```bash
+cd smart-traffic
+cp .env.docker.example .env       # 首次；按需填高德 Key
+docker compose up -d --build      # 首次构建约 5~10 分钟（下载 CPU 版 torch）
+docker compose ps                 # backend 显示 healthy 即可访问
+```
+
+| 入口 | 地址 |
+|------|------|
+| 警务端 | <http://localhost:8080/dashboard> |
+| 民众端 | <http://localhost:8080/citizen> |
+| 指挥大屏 | <http://localhost:8080/screen> |
+
+首次启动后**还没有任何账号能登录**，初始化口令即可（库里没有警员时会自动
+导入 12 名示例警员，不需要先去页面上点「导入」—— 那个接口本身要求管理员身份，
+全新部署时是个死锁）：
+
+```bash
+docker compose exec backend python scripts/seed_credentials.py
+docker compose exec backend python scripts/seed_credentials.py --admin 410001
+```
+
+默认口令由 `.env` 的 `AUTH_DEFAULT_PASSWORD` 决定（样例为 `Traffic@2026`）。
+
+日常运维：
+
+```bash
+docker compose logs -f backend                     # 看日志（含 request id）
+docker compose exec backend python scripts/maintenance.py          # 预览过期抓帧
+docker compose exec backend python scripts/maintenance.py --apply  # 执行清理
+docker compose down            # 停止，数据卷保留
+docker compose down -v         # 停止并删除数据（Mongo / Redis / 上传文件）
+```
+
+**几个必须知道的点**
+
+- **只跑 1 个 worker**：WebSocket 连接表、违停巡检线程、会话缓存都在进程内，
+  多 worker 会出现双份巡检与重复告警。镜像 CMD 已固定 `--workers 1`
+- **镜像约 2.7 GB**，大头是 CPU 版 torch（约 210 MB 安装包、解压后近 1 GB）
+  与 opencv / polars 等推理依赖。这是"能跑推理"的硬成本，不是可以裁掉的冗余
+- **ffmpeg 默认不装**：Debian 上它会拖进 190+ 个多媒体依赖，镜像多 200 MB、
+  首次构建多十几分钟。不装时抽帧自动降级到 OpenCV（其 wheel 自带 FFmpeg 解码）。
+  需要 ffmpeg CLI 时：`docker compose build --build-arg INSTALL_FFMPEG=1 backend`
+- **权重**：`Smart-traffic-admin/yolov8*.pt` 会随构建进镜像。未下载时检测接口返回 503 并给出下载地址，其余功能正常
+- **`DEBUG=false`**（容器默认）：500 只返回错误编号，堆栈仅在日志里。排障时把 `.env` 里的 `DEBUG` 改成 `true`
+- **数据卷**：`mongo-data` / `redis-data` / `uploads`。`down` 不会删数据，`down -v` 会
+- 生产部署还应做：MongoDB 开 `--auth`、前置 HTTPS 反向代理并把 `AUTH_COOKIE_SECURE` 设为 `true`、`CITIZEN_DEMO_ENABLED=false`
+- **违停巡检依赖公网上游**。机房 / 容器出口 IP 可能被上游拒绝（实测返回
+  HTTP 418）。此时 `/surveillance/status` 的 `lastError` 会写明确原因，
+  检测、路网、派警、民众端等功能不受影响 —— 不要把 `lastError` 当成服务故障
+
+---
+
+## 九、合规声明
 
 - 本平台为**毕业设计作品**，不用于生产环境
 - 视频源来自公开的交通监控平台，**不存储原始视频**，仅在本地缓存抓帧结果

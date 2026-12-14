@@ -12,7 +12,7 @@
 # ==========================================================================
 
 # 后端配置：含 AMAP_WEB_KEY（高德 Web 服务 Key）与 MongoDB 连接串
-backend/.env
+Smart-traffic-admin/.env
 
 # 各处的本地覆盖文件
 *.env.local
@@ -32,8 +32,8 @@ service-account*.json
 sk-*.txt
 
 # 注意：以下文件是**脱敏模板**，必须保留在仓库中，供他人复制后填写
-#   backend/.env.example
-#   frontend/.env.development
+#   Smart-traffic-admin/.env.example
+#   Smart-traffic-web/.env.development
 
 # ==========================================================================
 # 2. Python
@@ -61,8 +61,8 @@ htmlcov/
 # 3. Node / 前端
 # ==========================================================================
 node_modules/
-frontend/dist/
-frontend/.vite/
+Smart-traffic-web/dist/
+Smart-traffic-web/.vite/
 .vite/
 npm-debug.log*
 yarn-debug.log*
@@ -89,8 +89,8 @@ pnpm-debug.log*
 # ==========================================================================
 
 # 抓帧截图：真实道路画面 + 摄像头位置 + 时间戳，涉及隐私，且体积持续增长
-backend/static/uploads/*
-!backend/static/uploads/.gitkeep
+Smart-traffic-admin/static/uploads/*
+!Smart-traffic-admin/static/uploads/.gitkeep
 
 # 会话文件
 flask_session/
@@ -100,11 +100,11 @@ flask_session/
 logs/
 
 # 临时目录（事故分析的抽帧工作区）
-backend/static/uploads/_hls_frames/
-backend/static/uploads/_temporal/
-backend/static/uploads/_yolo_detr/
-backend/static/uploads/_model_cmp/
-backend/static/uploads/frames_*/
+Smart-traffic-admin/static/uploads/_hls_frames/
+Smart-traffic-admin/static/uploads/_temporal/
+Smart-traffic-admin/static/uploads/_yolo_detr/
+Smart-traffic-admin/static/uploads/_model_cmp/
+Smart-traffic-admin/static/uploads/frames_*/
 
 # ==========================================================================
 # 6. IDE / 编辑器 / 操作系统
@@ -126,12 +126,18 @@ datasets/
 *.tar.gz
 *.7z
 
+# 离线视频源素材：单段 1080P 视频动辄数十 MB，不入库。
+# 保留目录占位与元数据索引，克隆后用 scripts/ingest_videos.py 重新导入即可。
+Smart-traffic-admin/data/videos/*
+!Smart-traffic-admin/data/videos/.gitkeep
+!Smart-traffic-admin/data/videos/index.json
+
 # PWA 开发模式产物（vite-plugin-pwa 的 devOptions 在每次 dev 启动时重写，
 # 内容随版本号变化，提交它只会制造无意义的 diff）
 dev-dist/
 
 # 验证脚本的中间产物（esbuild 把 .ts 打包成 .mjs 供 node 直接执行）
-# 用 **/ 前缀：带斜杠的模式会锚定到本文件所在目录，而实际路径是 frontend/scripts/
+# 用 **/ 前缀：带斜杠的模式会锚定到本文件所在目录，而实际路径是 Smart-traffic-web/scripts/
 **/scripts/.tmp/
 
 # 调试截图。用手机/浏览器抓的临时图，下划线前缀标识"随时会覆盖" ——
@@ -149,3 +155,11 @@ dev-dist/
 # 这里写**具体路径**而不是 docs/*.md：docs/ 下还有视频源说明、模型选型
 # 实验、车牌识别可行性等项目文档，它们是该留在仓库里的。
 docs/开题报告.md
+*开题报告*
+*毕业*
+*毕设*
+*论文*
+*学生手册*
+*.docx
+*.doc
+*.xlsx

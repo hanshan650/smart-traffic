@@ -1,0 +1,10 @@
+# 构建产物与依赖在镜像内重建
+node_modules/
+dist/
+dev-dist/
+
+# 本地开发产物
+dev.log
+.env.local
+.env.*.local
+npm-debug.log*

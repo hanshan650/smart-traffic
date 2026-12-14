@@ -1,0 +1,24 @@
+# 本地虚拟环境（镜像内重建）
+.venv/
+venv/
+
+# 字节码
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+
+# 密钥与本地配置：绝不进镜像
+.env
+.env.*
+!.env.example
+
+# 抓帧产物。镜像只保留空目录，运行时由数据卷挂载
+static/uploads/*
+!static/uploads/.gitkeep
+
+# 日志与临时文件
+*.log
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

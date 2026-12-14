@@ -4,20 +4,20 @@ REM  启动后端服务（FastAPI + Uvicorn）
 REM  双击本文件即可运行；关闭窗口即停止服务。
 REM ============================================================
 chcp 65001 > nul
-cd /d "%~dp0backend"
+cd /d "%~dp0Smart-traffic-admin"
 
 set PYTHONIOENCODING=utf-8
 set PYTHONUTF8=1
 
 if not exist ".venv\Scripts\python.exe" (
-    echo [错误] 未找到虚拟环境 backend\.venv
-    echo        请先在 backend 目录执行：python -m venv .venv
+    echo [错误] 未找到虚拟环境 Smart-traffic-admin\.venv
+    echo        请先在 Smart-traffic-admin 目录执行：python -m venv .venv
     pause
     exit /b 1
 )
 
 if not exist ".env" (
-    echo [提示] 未找到 backend\.env，正在从模板创建...
+    echo [提示] 未找到 Smart-traffic-admin\.env，正在从模板创建...
     copy /y ".env.example" ".env" > nul
     echo        已创建。地图与视频源功能需填入自己的 Key 后重启，
     echo        详见 .env 内注释（.env 不会被提交到仓库）。

@@ -1,0 +1,135 @@
+# 智能交通监测与事故预警平台 — 容器编排
+# ==========================================
+#
+#   docker compose up -d --build      首次启动（或改了依赖/代码之后）
+#   docker compose logs -f backend    看后端日志
+#   docker compose down               停止（数据卷保留）
+#
+# 对外只暴露前端一个端口（默认 8080）。后端、MongoDB、Redis 都在内部网络里，
+# 不映射到宿主机 —— 省掉"本地 27017 被占"这类问题，也避免把无认证的
+# MongoDB 直接暴露到局域网。
+#
+# 配置走同目录的 .env（由 .env.docker.example 复制而来），
+# 不读 Smart-traffic-admin/.env —— 镜像里也不包含它（见 Smart-traffic-admin/.dockerignore）。
+
+name: smart-traffic
+
+services:
+  # ------------------------------------------------------------------
+  # 数据存储
+  # ------------------------------------------------------------------
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    command: ["--bind_ip_all"]
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # 未启用认证，ping 即可反映"进程可用且能读写"
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    # 生产部署应打开认证并只允许内网访问：
+    #   command: ["--auth"]
+    #   environment:
+    #     MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-admin}
+    #     MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?必须设置}
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # 开 AOF：Redis 里放的是计数、限流、会话降级数据，重启后能接上更好，
+    # 但即使全丢也只影响缓存命中率，不影响正确性（系统本身有降级路径）
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # ------------------------------------------------------------------
+  # 后端（FastAPI + YOLOv8）
+  # ------------------------------------------------------------------
+  backend:
+    build:
+      context: ./Smart-traffic-admin
+      args:
+        # ffmpeg 默认不装（见 Smart-traffic-admin/Dockerfile 说明）。装了会多约 200 MB、
+        # 首次构建多十几分钟；不装时抽帧自动降级到 OpenCV
+        INSTALL_FFMPEG: ${INSTALL_FFMPEG:-0}
+        PIP_INDEX: ${PIP_INDEX:-https://pypi.org/simple}
+        TORCH_INDEX: ${TORCH_INDEX:-https://download.pytorch.org/whl/cpu}
+    image: smart-traffic-backend:latest
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      # ---- 存储 ----
+      MONGO_URI: mongodb://mongo:27017
+      MONGO_DB_NAME: ${MONGO_DB_NAME:-smart_traffic}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+
+      # ---- 运行形态 ----
+      # 容器默认按"接近生产"跑：DEBUG=false 时 500 不再回传异常文本，
+      # 只返回错误编号（见 CHANGELOG 2026-10-30）。本地排障时临时改 true
+      DEBUG: ${DEBUG:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+
+      # ---- 认证 ----
+      # 容器内走 http，cookie 不能要求 secure，否则浏览器根本不发
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      AUTH_DEFAULT_PASSWORD: ${AUTH_DEFAULT_PASSWORD:-Traffic@2026}
+
+      # ---- 视频源与地图 ----
+      VIDEO_SOURCE: ${VIDEO_SOURCE:-henan}
+      AMAP_JS_KEY: ${AMAP_JS_KEY:-}
+      AMAP_WEB_KEY: ${AMAP_WEB_KEY:-}
+      AMAP_JS_SECURITY_CODE: ${AMAP_JS_SECURITY_CODE:-}
+
+      # ---- 巡检与演示 ----
+      # 巡检依赖公网视频源；离线环境下设为 false，避免每轮都失败重试
+      SURVEILLANCE_ENABLED: ${SURVEILLANCE_ENABLED:-true}
+      CITIZEN_DEMO_ENABLED: ${CITIZEN_DEMO_ENABLED:-true}
+
+      # ---- 数据保留 ----
+      DETECTION_RETENTION_DAYS: ${DETECTION_RETENTION_DAYS:-30}
+
+      # ---- 模型 ----
+      # 镜像内已包含 Smart-traffic-admin/ 下的 yolov8*.pt；若未下载权重，检测接口会
+      # 返回 503 并提示下载地址，其余功能不受影响
+      YOLO_MODEL_PATH: ${YOLO_MODEL_PATH:-yolov8s.pt}
+    volumes:
+      # 抓帧与上传文件（检测快照、民众上报照片）持久化
+      - uploads:/app/static/uploads
+    # 调试时可按需放开：把 8000 映射出来直接访问 /docs
+    # ports:
+    #   - "8000:8000"
+
+  # ------------------------------------------------------------------
+  # 前端（nginx + 静态资源 + 反向代理）
+  # ------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./Smart-traffic-web
+    image: smart-traffic-frontend:latest
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-8080}:80"
+
+volumes:
+  mongo-data:
+  redis-data:
+  uploads:
