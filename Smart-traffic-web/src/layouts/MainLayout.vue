@@ -15,6 +15,7 @@ import { useEventStore } from '@/stores/event'
 import { useSystemStore } from '@/stores/system'
 import { useVideoStore } from '@/stores/video'
 import { sidebarItems } from '@/config/nav'
+import { useToast } from '@/composables/useToast'
 import { useWebSocket } from '@/composables/useWebSocket'
 import PwaPrompt from '@/components/PwaPrompt.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
@@ -32,7 +33,7 @@ const eventStore = useEventStore()
 const auth = useAuthStore()
 const { connected } = useWebSocket()
 
-const toast = ref('')
+const { toast, showToast } = useToast(3000)
 const userMenuOpen = ref(false)
 
 /** 头像用姓名首字。姓名可能为空，退回警号 */
@@ -87,19 +88,26 @@ async function confirmLatest(): Promise<void> {
   const event = eventStore.latestPending
   if (!event) return
   const result = await eventStore.review(event.id, { action: 'confirm' })
-  toast.value = result.message
+  showToast(result.message)
 }
 
 async function rejectLatest(): Promise<void> {
   const event = eventStore.latestPending
   if (!event) return
   const result = await eventStore.review(event.id, { action: 'reject' })
-  toast.value = result.message
+  showToast(result.message)
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  const tag = el.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
 }
 
 function handleKeydown(e: KeyboardEvent): void {
   if (!eventStore.latestPending) return
-  if (e.code === 'Space') {
+  if (e.code === 'Space' && !isEditableTarget(e.target)) {
     e.preventDefault()
     void confirmLatest()
   } else if (e.code === 'Escape') {
@@ -116,14 +124,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeydown)
-})
-
-// 提示 3 秒后自动消失
-watch(toast, (value) => {
-  if (!value) return
-  setTimeout(() => {
-    toast.value = ''
-  }, 3000)
 })
 
 // 每 15 秒刷新一次统计与健康

@@ -19,7 +19,7 @@ import type { CameraInfo, SnapshotPayload, VideoSourceInfo } from '@/types/api'
 
 export const useVideoStore = defineStore('video', () => {
   const sources = ref<VideoSourceInfo[]>([])
-  const currentSourceKey = ref('henan')
+  const currentSourceKey = ref('offline')
   const sourceName = ref('')
   const cameras = ref<CameraInfo[]>([])
   const totalAvailable = ref(0)
@@ -44,13 +44,28 @@ export const useVideoStore = defineStore('video', () => {
     try {
       const data = await videoApi.sources()
       sources.value = data.sources
-      currentSourceKey.value = data.current
-      sourceName.value = data.sources.find((s) => s.key === data.current)?.displayName ?? ''
+      // 若尚未成功加载任何点位，才同步服务端默认源；避免已自动回退到 offline 后被旧配置覆盖回 henan
+      if (!cameras.value.length) {
+        currentSourceKey.value = data.current
+        sourceName.value = data.sources.find((s) => s.key === data.current)?.displayName ?? ''
+      } else if (!sourceName.value) {
+        sourceName.value =
+          data.sources.find((s) => s.key === currentSourceKey.value)?.displayName ?? ''
+      }
     } catch (err) {
       const info = describeError(err)
       error.value = info.message
       hint.value = info.hint
     }
+  }
+
+  function setSource(key: string): void {
+    const target = sources.value.find((s) => s.key === key)
+    currentSourceKey.value = key
+    sourceName.value = target?.displayName ?? key
+    error.value = ''
+    hint.value = ''
+    clearCameras()
   }
 
   // ---------------------------------------------------------------- 摄像头
@@ -72,9 +87,11 @@ export const useVideoStore = defineStore('video', () => {
         exclude,
       })
 
-      const incoming = data.cameras.filter(
-        (cam) => !cameras.value.some((existing) => existing.cameraNum === cam.cameraNum),
-      )
+      const incoming = append
+        ? data.cameras.filter(
+            (cam) => !cameras.value.some((existing) => existing.cameraNum === cam.cameraNum),
+          )
+        : data.cameras
 
       cameras.value = append ? [...cameras.value, ...incoming] : data.cameras
       sourceName.value = data.sourceName
@@ -83,6 +100,37 @@ export const useVideoStore = defineStore('video', () => {
 
       return incoming.length
     } catch (err) {
+      // 上游在线源（如 henan）不可达时，若本地离线源可用则自动回退，避免监控墙直接不可用
+      if (currentSourceKey.value !== 'offline') {
+        if (!sources.value.length) {
+          try {
+            const list = await videoApi.sources()
+            sources.value = list.sources
+          } catch {
+            // ignore
+          }
+        }
+        const offline = sources.value.find((s) => s.key === 'offline' && s.available)
+        if (offline) {
+          currentSourceKey.value = 'offline'
+          sourceName.value = offline.displayName
+          cameras.value = []
+          try {
+            const fallback = await videoApi.cameras({
+              source: 'offline',
+              count,
+              exclude: '',
+            })
+            cameras.value = fallback.cameras
+            sourceName.value = fallback.sourceName
+            totalAvailable.value = fallback.totalAvailable
+            totalAll.value = fallback.totalAll
+            return fallback.cameras.length
+          } catch {
+            // 回退仍失败则保留原错误
+          }
+        }
+      }
       const info = describeError(err)
       error.value = info.message
       hint.value = info.hint
@@ -141,6 +189,7 @@ export const useVideoStore = defineStore('video', () => {
     error,
     hint,
     loadSources,
+    setSource,
     loadCameras,
     clearCameras,
     getStreamUrl,

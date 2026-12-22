@@ -392,7 +392,20 @@ export interface AlgorithmConfig {
 }
 
 /** 算法的运行时自描述（阈值 / 权重 / 抑制规则） */
-export type AlgorithmDescription = Record<string, unknown>
+export interface AlgorithmDescription {
+  name?: string
+  version?: string
+  config?: {
+    weights?: Record<string, number>
+    scoreThreshold?: number
+    [key: string]: unknown
+  }
+  thresholds?: Record<string, number>
+  weights?: Record<string, number>
+  suppression?: Record<string, unknown>
+  temporalConfirmation?: Record<string, unknown>
+  [key: string]: unknown
+}
 
 /** ``GET /accident/algorithm`` 响应 */
 export interface AlgorithmInfo {
@@ -540,6 +553,39 @@ export interface OfficerListResponse {
   success: boolean
   total: number
   items: Officer[]
+}
+
+export interface OfficerCreatePayload {
+  officerId: string
+  name: string
+  rank?: string
+  unit?: string
+  phone?: string
+  status?: OfficerStatus
+  skills?: OfficerSkill[]
+  latitude?: number
+  longitude?: number
+  region?: string
+  activeCases?: number
+  avgResponseMinutes?: number
+  note?: string
+}
+
+export type OfficerUpdatePayload = Partial<Omit<OfficerCreatePayload, 'officerId'>>
+
+export interface IncidentCreatePayload {
+  eventId?: string
+  type: EventType
+  level: EventLevel
+  address?: string
+  roadId?: string
+  cameraId?: string
+  cameraName?: string
+  latitude?: number
+  longitude?: number
+  score?: number
+  autoReport?: boolean
+  description?: string
 }
 
 export interface OfficerStats {

@@ -20,6 +20,8 @@ import { computed, onMounted, ref } from 'vue'
 import { incidentApi } from '@/api'
 import { describeError } from '@/api/client'
 import EvidenceBar from '@/components/EvidenceBar.vue'
+import { useNotice } from '@/composables/useToast'
+import { formatServerTime } from '@/utils/time'
 import {
   DISPATCH_STRATEGY_LABEL,
   EVENT_LEVEL_LABEL,
@@ -48,8 +50,7 @@ const algorithm = ref<DispatchAlgorithmInfo | null>(null)
 const current = ref<Incident | null>(null)
 const loading = ref(false)
 const busy = ref(false)
-const message = ref('')
-const messageTone = ref<'ok' | 'warn' | 'danger'>('ok')
+const { message, tone: messageTone, notify } = useNotice(4200)
 
 const filterStatus = ref('')
 const filterLevel = ref('')
@@ -130,14 +131,6 @@ const availableActions = computed<{ action: string; label: string; primary?: boo
   }
   return []
 })
-
-function notify(text: string, tone: 'ok' | 'warn' | 'danger' = 'ok'): void {
-  message.value = text
-  messageTone.value = tone
-  window.setTimeout(() => {
-    if (message.value === text) message.value = ''
-  }, 4200)
-}
 
 async function load(): Promise<void> {
   loading.value = true
@@ -263,10 +256,7 @@ function evidenceSum(item: DispatchCandidate): number {
 }
 
 function formatTime(value?: string | null): string {
-  if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString('zh-CN', { hour12: false })
+  return formatServerTime(value)
 }
 
 onMounted(async () => {

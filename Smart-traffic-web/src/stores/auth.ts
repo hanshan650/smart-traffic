@@ -31,20 +31,27 @@ export const useAuthStore = defineStore('auth', () => {
   const role = computed(() => user.value?.role ?? '')
   const displayName = computed(() => user.value?.name || user.value?.officerId || '')
 
-  /** 幂等：守卫每个路由都会调，但只有第一次真正发请求 */
+  let restorePromise: Promise<void> | null = null
+
+  /** 幂等：守卫与启动流程并发调用时共享同一请求 */
   async function restore(): Promise<void> {
-    if (ready.value || loading.value) return
+    if (ready.value) return
+    if (restorePromise) return restorePromise
     loading.value = true
-    try {
-      const result = await authApi.me()
-      user.value = result.user
-    } catch {
-      // 401 是正常情况（还没登录），不是错误。交给守卫决定跳不跳登录页
-      user.value = null
-    } finally {
-      loading.value = false
-      ready.value = true
-    }
+    restorePromise = (async () => {
+      try {
+        const result = await authApi.me()
+        user.value = result.user
+      } catch {
+        // 401 是正常情况（还没登录），不是错误。交给守卫决定跳不跳登录页
+        user.value = null
+      } finally {
+        loading.value = false
+        ready.value = true
+        restorePromise = null
+      }
+    })()
+    return restorePromise
   }
 
   async function login(officerId: string, password: string): Promise<void> {

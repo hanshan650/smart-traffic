@@ -21,8 +21,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 
+from app.core.security import get_current_user
 from app.models.schemas import (
     EventLevel,
     EventListResponse,
@@ -32,6 +33,7 @@ from app.models.schemas import (
 )
 from app.realtime.ws_manager import broadcast_threadsafe
 from app.services import event_service
+from app.services.event_service import EventConflictError
 
 router = APIRouter(prefix='/events', tags=['事件'])
 
@@ -59,27 +61,7 @@ def list_events(
 @router.get('/stats', summary='事件统计')
 def event_stats() -> dict[str, Any]:
     """各状态与各等级的事件数量，供大屏与后台图表使用。"""
-    from app.db import mongo
-
-    by_status: dict[str, int] = {}
-    by_level: dict[str, int] = {}
-
-    try:
-        collection = mongo.get_db()['events']
-        for row in collection.aggregate([{'$group': {'_id': '$status', 'count': {'$sum': 1}}}]):
-            by_status[str(row['_id'])] = int(row['count'])
-        for row in collection.aggregate([{'$group': {'_id': '$level', 'count': {'$sum': 1}}}]):
-            by_level[str(row['_id'])] = int(row['count'])
-    except Exception:
-        pass
-
-    return {
-        'success': True,
-        'byStatus': by_status,
-        'byLevel': by_level,
-        'total': sum(by_status.values()),
-        'pending': by_status.get(EventStatus.PENDING.value, 0),
-    }
+    return {'success': True, **event_service.event_stats()}
 
 
 @router.get('/rank', summary='拥堵排行')
@@ -100,7 +82,11 @@ def get_event(event_id: str) -> TrafficEvent:
 
 
 @router.post('/{event_id}/review', response_model=TrafficEvent, summary='事件复核')
-def review_event(event_id: str, payload: EventReviewRequest) -> TrafficEvent:
+def review_event(
+    request: Request,
+    event_id: str,
+    payload: EventReviewRequest,
+) -> TrafficEvent:
     """一键确认（``action=confirm``）或误报回写（``action=reject``）。"""
     if payload.action not in ('confirm', 'reject'):
         raise HTTPException(
@@ -108,13 +94,21 @@ def review_event(event_id: str, payload: EventReviewRequest) -> TrafficEvent:
             detail={'success': False, 'error': "action 必须是 confirm 或 reject"},
         )
 
+    user = get_current_user(request)
+    reviewer = user.officer_id or payload.reviewer
+
     try:
         event = event_service.review_event(
             event_id,
             action=payload.action,
-            reviewer=payload.reviewer,
+            reviewer=reviewer,
             remark=payload.remark,
         )
+    except EventConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={'success': False, 'error': str(exc)},
+        ) from exc
     except RuntimeError as exc:
         raise HTTPException(
             status_code=503,

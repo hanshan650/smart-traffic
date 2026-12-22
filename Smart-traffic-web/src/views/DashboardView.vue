@@ -15,6 +15,7 @@ import { useEventStore } from '@/stores/event'
 import { useSystemStore } from '@/stores/system'
 import { useVideoStore } from '@/stores/video'
 import { OFFICER_STATUS_COLOR, OFFICER_STATUS_LABEL } from '@/types/api'
+import { parseServerTime } from '@/utils/time'
 import type { Officer, OfficerStats, OfficerUpdateEvent } from '@/types/api'
 
 const systemStore = useSystemStore()
@@ -95,12 +96,12 @@ function applyOfficerLocation(payload: OfficerUpdateEvent): void {
 
 function lastSeenText(value?: string | null): string {
   if (!value) return '暂无上报'
-  const timestamp = new Date(value).getTime()
-  if (!Number.isFinite(timestamp)) return '时间未知'
-  const seconds = Math.max(0, Math.round((Date.now() - timestamp) / 1000))
+  const parsed = parseServerTime(value)
+  if (!parsed) return '时间未知'
+  const seconds = Math.max(0, Math.round((Date.now() - parsed.getTime()) / 1000))
   if (seconds < 60) return '刚刚更新'
   if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`
-  return new Date(timestamp).toLocaleTimeString('zh-CN', {
+  return parsed.toLocaleTimeString('zh-CN', {
     hour: '2-digit',
     minute: '2-digit',
   })

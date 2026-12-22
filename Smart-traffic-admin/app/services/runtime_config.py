@@ -21,7 +21,11 @@
 """
 from __future__ import annotations
 
+import os
 import secrets
+import tempfile
+import threading
+from pathlib import Path
 from typing import Any
 
 from app.core.config import BASE_DIR, settings
@@ -94,12 +98,11 @@ def check_token(token: str) -> bool:
     return secrets.compare_digest(token or '', expected)
 
 
-def apply(updates: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """写回 ``.env`` 并热更新内存配置。
+_CONFIG_LOCK = threading.Lock()
 
-    返回 ``(已改动的键, 被拒绝的原因)``。值与原值相同的键不会被写入 ——
-    避免无谓地改动文件、也避免用户误以为"改了什么"。
-    """
+
+def apply(updates: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """写回 ``.env`` 并热更新内存配置（并发加锁，同时刷新视频源缓存）。"""
     allowed = set(settings.runtime_config_key_list)
     accepted: dict[str, str] = {}
     rejected: list[str] = []
@@ -112,7 +115,6 @@ def apply(updates: dict[str, Any]) -> tuple[list[str], list[str]]:
             rejected.append(f'{key}：不在允许修改的名单内')
             continue
         value = str(raw_value if raw_value is not None else '').strip()
-        # 换行会破坏 .env 结构（写进去等于凭空多出一个键）
         if '\n' in value or '\r' in value:
             rejected.append(f'{key}：值不能包含换行')
             continue
@@ -121,9 +123,15 @@ def apply(updates: dict[str, Any]) -> tuple[list[str], list[str]]:
     if not accepted:
         return [], rejected
 
-    changed = _write_env(accepted)
-    for key, value in changed.items():
-        setattr(settings, key.lower(), value)
+    with _CONFIG_LOCK:
+        changed = _write_env(accepted)
+        for key, value in changed.items():
+            setattr(settings, key.lower(), value)
+
+    if changed:
+        from app.services import video_source
+
+        video_source.reset_providers()
 
     return sorted(changed.keys()), rejected
 
@@ -164,8 +172,13 @@ def _write_env(updates: dict[str, str]) -> dict[str, str]:
         return {}
 
     text = '\n'.join(out).rstrip('\n') + '\n'
-    # 原子写：先落临时文件再替换，中途失败不会留下半个 .env
-    tmp = ENV_PATH.with_name('.env.tmp')
-    tmp.write_text(text, encoding='utf-8')
-    tmp.replace(ENV_PATH)
+    ENV_PATH.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=ENV_PATH.parent, prefix='.env.', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+            fh.write(text)
+        Path(tmp_name).replace(ENV_PATH)
+    except Exception:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
     return changed

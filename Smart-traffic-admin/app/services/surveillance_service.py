@@ -129,7 +129,9 @@ class CameraWatch:
     zone_resolved: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        outcome = self.last_outcome
+        with self._lock:
+            outcome = self.last_outcome
+            active_tracks = len(getattr(self.tracker, 'active_tracks', lambda: [])())
         return {
             'cameraId': self.camera_id,
             'cameraName': self.camera_name or self.camera_id,
@@ -155,7 +157,7 @@ class CameraWatch:
             'stationaryCount': outcome.stationary_count if outcome else 0,
             'crowded': outcome.crowded if outcome else False,
             'crowdRatio': round(outcome.crowd_ratio, 4) if outcome else 0.0,
-            'activeTracks': len(getattr(self.tracker, 'active_tracks', lambda: [])()),
+            'activeTracks': active_tracks,
             # 最近一轮的逐目标判定。带上它才能在界面上回答
             # 「画面里有车在动/在停、各自多久了、为什么没报警」——
             # 只给一个静止数计数，使用者无法判断系统是否正常。
@@ -307,6 +309,7 @@ class SurveillanceService:
         with self._lock:
             watches = [item.to_dict() for item in self._watches.values()]
             running = self.is_running()
+            last_error = self._last_error
             return {
                 'running': running,
                 'startedAt': (
@@ -319,7 +322,7 @@ class SurveillanceService:
                 ),
                 'interval': settings.surveillance_interval,
                 'frameCount': settings.surveillance_frame_count,
-                'lastError': self._last_error,
+                'lastError': last_error,
                 'cameras': watches,
                 'totals': {
                     'cameras': len(watches),
@@ -377,7 +380,7 @@ class SurveillanceService:
     def _mark_error(self, watch: CameraWatch, message: str) -> None:
         with self._lock:
             watch.last_error = message
-        self._last_error = message
+            self._last_error = message
 
     def _run_round(self, watch: CameraWatch) -> None:
         """执行一轮巡检：取流 → 抓帧 → 逐帧检测跟踪 → 静止判定 → 告警。"""
@@ -386,8 +389,6 @@ class SurveillanceService:
         stream_url = provider.get_stream_url(watch.camera_id)
         headers = provider.request_headers
 
-        # 时基：帧间插值需要真实帧率。探测失败时用兜底值，
-        # 此时绝对时间有偏差但**轮次间的时间差仍然准确**（那才是 30 秒判定的关键）。
         fps = video_source.probe_frame_rate(stream_url, headers) or FALLBACK_FPS
 
         frames = video_source.extract_frames(
@@ -396,11 +397,11 @@ class SurveillanceService:
         if not frames:
             raise VideoSourceError('抽帧失败')
 
-        # 轮次起始时刻（相对巡检启动的秒数）—— 轮次间的空档由此体现
         round_offset = time.monotonic() - self._epoch
 
         tracks: list[Any] = []
         best_snapshot = frames[0]
+        best_count = -1
 
         with self._lock:
             if watch.started_at is None:
@@ -412,16 +413,14 @@ class SurveillanceService:
                 break
             outcome = yolo_detector.detect_image(frame_path)
 
+            timestamp = round_offset + index / max(fps, 1e-6)
             with self._lock:
                 frame_index = watch.frame_counter
                 watch.frame_counter += 1
+                tracks = watch.tracker.update(outcome.objects, frame_index, timestamp)
 
-            # 帧时间戳 = 轮次起始 + 帧内偏移。轮次之间的真实空档不在这个
-            # 循环里体现，而是体现在下一次 _run_round 的 round_offset 上。
-            timestamp = round_offset + index / max(fps, 1e-6)
-            tracks = watch.tracker.update(outcome.objects, frame_index, timestamp)
-
-            if outcome.total_vehicles >= 0:
+            if outcome.total_vehicles > best_count:
+                best_count = outcome.total_vehicles
                 best_snapshot = frame_path
 
         now = time.monotonic() - self._epoch
@@ -443,10 +442,23 @@ class SurveillanceService:
             watch.last_round_at = time.time()
             watch.last_round_ms = (time.monotonic() - round_begin) * 1000
             watch.last_error = ''
+            self._last_error = ''
             watch.last_snapshot = snapshot_url
             watch.last_outcome = result
 
-        self._raise_alerts(watch, result, snapshot_url, now, frame_width, frame_height)
+        self._raise_alerts(
+            watch, result, snapshot_url, best_snapshot, now, frame_width, frame_height
+        )
+
+        # 清理本轮冗余抓帧，仅保留 best_snapshot 供前端展示与告警引用，防止磁盘持续膨胀
+        for frame_path in frames:
+            if frame_path != best_snapshot:
+                try:
+                    import os
+
+                    os.remove(frame_path)
+                except OSError:
+                    pass
 
     def _resolve_zone(self, watch: CameraWatch) -> None:
         """解析点位场所属性（每路只算一次）。
@@ -478,16 +490,19 @@ class SurveillanceService:
         watch: CameraWatch,
         result: StallOutcome,
         snapshot_url: str,
+        snapshot_path: str,
         now: float,
         frame_width: int,
         frame_height: int,
     ) -> None:
-        """把新增的告警落库并广播。
-
-        去重策略：同一 ``track_id`` 在冷却期内只报一次。没有这层，
-        一个静止目标会在每轮巡检里重复触发，几分钟就是几十条重复记录。
-        """
+        """把新增的告警落库并广播。"""
         cooldown = settings.stall_alert_cooldown
+        with self._lock:
+            # 清理过期的冷却记录，防止长时运行内存累积
+            expired = [tid for tid, ts in watch.alerted_at.items() if (now - ts) >= cooldown]
+            for tid in expired:
+                del watch.alerted_at[tid]
+
         for verdict in result.alerts:
             with self._lock:
                 last = watch.alerted_at.get(verdict.track_id)
@@ -508,8 +523,6 @@ class SurveillanceService:
                 'zone_type': verdict.zone_type,
                 'zone_label': verdict.zone_label,
                 'snapshot_url': snapshot_url,
-                # evidences 用 camelCase 落库（StallEvidence.to_dict 的输出），
-                # StallAlert 模型能直接解析，不必再转换一次
                 'evidences': [item.to_dict() for item in verdict.evidences],
                 'plate': '',
                 'plate_simulated': False,
@@ -521,11 +534,11 @@ class SurveillanceService:
                 'note': '',
             }
 
-            # ---- 车牌识别：走预检 + 适配器，读不出就如实记录原因 ----
+            # 车牌识别传入本地真实文件路径 snapshot_path（而非 HTTP URL）
             plate_result = plate_recognizer.get_recognizer(
                 settings.surveillance_plate_engine
             ).recognize(
-                image_path=snapshot_url,
+                image_path=snapshot_path,
                 vehicle_bbox=verdict.bbox,
                 frame_width=frame_width,
                 frame_height=frame_height,

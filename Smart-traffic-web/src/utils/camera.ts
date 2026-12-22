@@ -22,7 +22,17 @@ export const CAMERA_LABEL_LIMIT = 24
  * 最后一级兜底是为了应对上游字段缺失，保证标签永不为空。
  */
 export function buildCameraLabel(camera: CameraInfo): string {
-  const parts = [camera.regionName, camera.road, camera.pileNum].filter(Boolean)
-  if (parts.length) return parts.join(' ')
-  return camera.cameraName || camera.cameraNum.slice(-6)
+  const region = typeof camera.regionName === 'string' ? camera.regionName.trim() : ''
+  const road = typeof camera.road === 'string' ? camera.road.trim() : ''
+  const pile = typeof camera.pileNum === 'string' ? camera.pileNum.trim() : ''
+  const name = camera.cameraName?.trim() || ''
+
+  // 既有道路或桩号时按「区域 + 道路 + 桩号」收敛；若仅有泛化区域名（如离线源未配元数据时的“本地”），拼上具体名称区分各路
+  if (road || pile) {
+    return [region, road, pile].filter(Boolean).join(' ')
+  }
+  if (region && name && name !== region) {
+    return `${region} · ${name}`
+  }
+  return name || region || camera.cameraNum.slice(-6)
 }

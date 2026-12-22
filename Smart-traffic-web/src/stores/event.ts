@@ -32,18 +32,25 @@ export const useEventStore = defineStore('event', () => {
 
   // ------------------------------------------------------------------ 查询
 
+  let loadSeq = 0
+
   async function load(params: { status?: string; level?: string; limit?: number } = {}): Promise<void> {
+    const seq = ++loadSeq
     loading.value = true
     error.value = ''
     try {
       const data = await eventApi.list(params)
+      if (seq !== loadSeq) return
       events.value = data.items
       total.value = data.total
     } catch (err) {
+      if (seq !== loadSeq) return
       const { message } = describeError(err)
       error.value = message
     } finally {
-      loading.value = false
+      if (seq === loadSeq) {
+        loading.value = false
+      }
     }
   }
 
@@ -68,8 +75,15 @@ export const useEventStore = defineStore('event', () => {
 
   /** WebSocket ``event:new`` */
   function pushNewEvent(event: TrafficEvent): void {
-    events.value = [event, ...events.value].slice(0, 200)
-    total.value += 1
+    const existingIndex = events.value.findIndex((item) => item.id === event.id)
+    if (existingIndex >= 0) {
+      const next = [...events.value]
+      next[existingIndex] = event
+      events.value = next
+    } else {
+      events.value = [event, ...events.value].slice(0, 200)
+      total.value += 1
+    }
     if (event.status === 'pending') {
       latestPending.value = event
     }
@@ -84,6 +98,9 @@ export const useEventStore = defineStore('event', () => {
       events.value = next
     } else {
       events.value = [event, ...events.value]
+    }
+    if (latestPending.value?.id === event.id && event.status !== 'pending') {
+      latestPending.value = null
     }
   }
 

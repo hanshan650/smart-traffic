@@ -13,7 +13,6 @@
 """
 from __future__ import annotations
 
-import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -22,15 +21,14 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
-from app.models.schemas import DetectionResult, EventLevel, EventType
+from app.core.upload import save_uploaded_image
+from app.models.schemas import DetectionResult
 from app.realtime.ws_manager import broadcast_threadsafe
 from app.services import detector, event_service, flow_service, video_source
 from app.services.detector import DetectorUnavailable
 from app.services.video_source import VideoSourceError
 
 router = APIRouter(prefix='/detection', tags=['检测'])
-
-ALLOWED_SUFFIXES = {'.jpg', '.jpeg', '.png', '.webp', '.bmp'}
 
 
 # ==========================================================================
@@ -160,17 +158,7 @@ async def detect_uploaded_image(
     road_id: str = Form('R001'),
 ) -> DetectionResult:
     """上传单张图片并执行 YOLO 检测。"""
-    suffix = Path(file.filename or '').suffix.lower()
-    if suffix not in ALLOWED_SUFFIXES:
-        raise HTTPException(
-            status_code=400,
-            detail={'success': False, 'error': f'不支持的图片格式：{suffix or "未知"}'},
-        )
-
-    settings.upload_path.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.utcnow().strftime('%Y%m%d%H%M%S%f')
-    target = settings.upload_path / f'upload_{stamp}{suffix}'
-    target.write_bytes(await file.read())
+    target = await save_uploaded_image(file, prefix='upload')
 
     try:
         return await run_in_threadpool(
@@ -181,12 +169,17 @@ async def detect_uploaded_image(
             camera_name=camera_id,
         )
     except DetectorUnavailable as exc:
+        target.unlink(missing_ok=True)
         raise HTTPException(
             status_code=503,
             detail={'success': False, 'error': str(exc), 'hint': '模型未就绪，检测功能暂不可用'},
         ) from exc
     except FileNotFoundError as exc:
+        target.unlink(missing_ok=True)
         raise HTTPException(status_code=404, detail={'success': False, 'error': str(exc)}) from exc
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
 
 
 @router.post('/snapshot', response_model=DetectionResult, summary='直播抓帧检测')
@@ -281,7 +274,7 @@ async def detect_flow(
 @router.get('/history', summary='检测历史')
 def detection_history(
     limit: int = Query(20, ge=1, le=200),
-    road_id: str | None = Query(None),
+    road_id: str | None = Query(None, alias='roadId'),
 ) -> dict[str, Any]:
     """读取最近的检测记录。MongoDB 不可用时返回空列表而非报错。"""
     from app.db import mongo
@@ -300,7 +293,8 @@ def detection_history(
         items: list[dict[str, Any]] = []
         for doc in cursor:
             doc['id'] = str(doc.pop('_id'))
-            doc['timestamp'] = doc.get('timestamp', datetime.utcnow()).isoformat()
+            ts = doc.get('timestamp')
+            doc['timestamp'] = ts.isoformat() if isinstance(ts, datetime) else str(ts or '')
             items.append(doc)
     except Exception:
         items = []
@@ -312,6 +306,7 @@ def detection_history(
 def thresholds() -> dict[str, Any]:
     """返回当前拥堵分级阈值，供前端图例展示。"""
     return {
+        'success': True,
         'light': settings.traffic_light_threshold,
         'moderate': settings.traffic_moderate_threshold,
         'heavy': settings.traffic_heavy_threshold,

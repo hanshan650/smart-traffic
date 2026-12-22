@@ -167,16 +167,10 @@ def client_key_from(ip: str, user_agent: str = '') -> str:
 
 
 def _next_report_no() -> str:
-    """生成 ``MZ{日期}{序号}`` 形式的上报编号。"""
+    """生成 ``MZ{日期}{序号}`` 形式的上报编号（原子递增，防并发撞号）。"""
     today = datetime.utcnow().strftime('%Y%m%d')
-    prefix = f'{REPORT_PREFIX}{today}'
-    try:
-        count = mongo.get_db()[REPORT_COLLECTION].count_documents({
-            'report_no': {'$regex': f'^{prefix}'},
-        })
-    except PyMongoError:
-        count = 0
-    return f'{prefix}{count + 1:04d}'
+    seq = mongo.next_sequence(f'report_{today}', fallback=1)
+    return f'{REPORT_PREFIX}{today}{seq:04d}'
 
 
 # ==========================================================================
@@ -513,37 +507,55 @@ def review_report(
     if not (reviewer or '').strip():
         raise CitizenReportError('复核人不能为空：上报复核必须留痕')
 
-    report = get_report(report_no)
-    if report is None:
-        return None
+    validated_level = ''
+    if level:
+        try:
+            validated_level = EventLevel(level).value
+        except ValueError as exc:
+            raise CitizenReportError(f'不支持的事件等级：{level}') from exc
 
-    if report.status != 'pending':
+    target_status = _REVIEW_ACTIONS[action]
+    clean_no = report_no.strip()
+    claim_changes: dict[str, Any] = {
+        'status': target_status,
+        'review_note': note.strip(),
+        'reviewed_by': reviewer.strip(),
+        'reviewed_at': datetime.utcnow(),
+        'event_id': '',
+    }
+    if validated_level:
+        claim_changes['level'] = validated_level
+
+    # 原子抢占 pending 状态，防止并发复核生成重复正式事件
+    try:
+        from pymongo import ReturnDocument
+
+        claimed = mongo.get_db()[REPORT_COLLECTION].find_one_and_update(
+            {'report_no': clean_no, 'status': 'pending'},
+            {'$set': claim_changes},
+            return_document=ReturnDocument.AFTER,
+        )
+    except PyMongoError as exc:
+        raise CitizenReportError(f'复核写入失败：{exc}') from exc
+
+    if claimed is None:
+        existing = get_report(clean_no)
+        if existing is None:
+            return None
         raise CitizenReportError(
-            f'该上报已处理（当前状态：{STATUS_LABEL.get(report.status, report.status)}），'
+            f'该上报已处理（当前状态：{STATUS_LABEL.get(existing.status, existing.status)}），'
             '不可重复复核'
         )
 
-    target_status = _REVIEW_ACTIONS[action]
-    event_id = ''
-
+    report = _to_report(claimed)
     if action == 'approve':
-        resolved_level = level or report.level or EventLevel.WARNING.value
+        resolved_level = validated_level or report.level or EventLevel.WARNING.value
         try:
             level_enum = EventLevel(resolved_level)
         except ValueError:
             level_enum = EventLevel.WARNING
 
         title = f'民众上报：{CITIZEN_REPORT_TYPES.get(report.report_type, report.report_type)}'
-        # 描述直接使用上报内容，**不附加任何内部提示**。
-        #
-        # 曾经这里拼过一句「（上报人联系方式见上报记录）」给值班员看 ——
-        # 但事件描述会进入公开路况接口，那句话就跟着暴露给了所有民众：
-        # 既让人困惑，也泄露了内部处理流程。联系方式本来就在
-        # citizen_reports 里，值班员打开上报详情即可看到，不需要在
-        # 事件描述里提示。
-        #
-        # 教训：给"内部读者"写的提示不能混进会被复用的字段里 ——
-        # 同一个字段往往同时用于内部和对外展示。
         description = report.description or report.location_text
 
         try:
@@ -553,41 +565,28 @@ def review_report(
                 confidence=settings.citizen_report_confidence,
                 title=title,
                 description=description,
-                camera_id='',            # 民众上报没有摄像头归属
+                camera_id='',
                 camera_name=report.location_text,
                 road_name=report.road_name,
                 source_key='citizen',
                 snapshot_url=report.image_url,
-                throttle_seconds=0,      # 人工已确认，不套用自动限流
-                # 带上上报时的坐标，让事件能在地图上定位。
-                # 上报人未提供定位时为 None，地图会跳过该点。
+                throttle_seconds=0,
                 latitude=report.latitude,
                 longitude=report.longitude,
             )
             event_id = event.id if event else ''
         except RuntimeError:
-            # 转事件失败不应让复核动作整体失败：上报已核实这一事实
-            # 本身就要记录，事件可以后续补转
             event_id = ''
 
-    changes: dict[str, Any] = {
-        'status': target_status,
-        'review_note': note.strip(),
-        'reviewed_by': reviewer.strip(),
-        'reviewed_at': datetime.utcnow(),
-        'event_id': event_id,
-    }
-    if level:
-        changes['level'] = level
+        if event_id:
+            try:
+                mongo.get_db()[REPORT_COLLECTION].update_one(
+                    {'report_no': clean_no}, {'$set': {'event_id': event_id}}
+                )
+            except PyMongoError:
+                pass
 
-    try:
-        mongo.get_db()[REPORT_COLLECTION].update_one(
-            {'report_no': report_no.strip()}, {'$set': changes}
-        )
-    except PyMongoError as exc:
-        raise CitizenReportError(f'复核写入失败：{exc}') from exc
-
-    return get_report(report_no)
+    return get_report(clean_no)
 
 
 def archive_report(

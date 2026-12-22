@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -110,6 +110,7 @@ class CameraListResponse(CamelModel):
     cameras: list[CameraInfo] = Field(default_factory=list)
     total_available: int = 0
     total_all: int = 0
+    total_online: int = 0
 
 
 class StreamUrlResponse(CamelModel):
@@ -202,7 +203,7 @@ class TrafficEvent(CamelModel):
 class EventReviewRequest(CamelModel):
     """人工复核请求。"""
 
-    action: str = Field(description="confirm | reject")
+    action: Literal['confirm', 'reject'] = Field(description="confirm | reject")
     reviewer: str = '值班员'
     remark: str = ''
 
@@ -262,10 +263,8 @@ class RoadSegment(CamelModel):
     polyline: list[list[float]] = Field(default_factory=list)
 
 
-class RoadNetwork(BaseModel):
-    """路网整体结构（面向前端一次性拉取）。"""
-
-    model_config = ConfigDict(populate_by_name=True, from_attributes=True)
+class RoadNetwork(CamelModel):
+    """路网整体结构（面向前端一次性拉取，与 api.ts camelCase 契约一致）。"""
 
     center_lng: float = 121.4737
     center_lat: float = 31.2304
@@ -374,20 +373,20 @@ class OfficerSkill(str, Enum):
 class OfficerBase(CamelModel):
     """警员基础字段（录入与更新共用）。"""
 
-    officer_id: str = Field(description='警号')
+    officer_id: str = Field(min_length=1, max_length=64, description='警号')
     name: str = ''
     rank: str = ''        # 警衔
     unit: str = ''        # 所属单位 / 中队
     phone: str = ''
     status: OfficerStatus = OfficerStatus.OFF_DUTY
     skills: list[OfficerSkill] = Field(default_factory=list)
-    latitude: float = 0.0
-    longitude: float = 0.0
+    latitude: float = Field(default=0.0, ge=-90, le=90)
+    longitude: float = Field(default=0.0, ge=-180, le=180)
     region: str = ''      # 辖区
     # 负载与绩效，供派警评分使用
-    active_cases: int = 0
-    total_handled: int = 0
-    avg_response_minutes: float = 0.0
+    active_cases: int = Field(default=0, ge=0)
+    total_handled: int = Field(default=0, ge=0)
+    avg_response_minutes: float = Field(default=0.0, ge=0)
     note: str = ''
 
 
@@ -432,12 +431,12 @@ class OfficerUpdate(CamelModel):
     phone: str | None = None
     status: OfficerStatus | None = None
     skills: list[OfficerSkill] | None = None
-    latitude: float | None = None
-    longitude: float | None = None
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
     region: str | None = None
-    active_cases: int | None = None
-    total_handled: int | None = None
-    avg_response_minutes: float | None = None
+    active_cases: int | None = Field(default=None, ge=0)
+    total_handled: int | None = Field(default=None, ge=0)
+    avg_response_minutes: float | None = Field(default=None, ge=0)
     note: str | None = None
 
 
@@ -677,9 +676,9 @@ class SurveillanceStartRequest(CamelModel):
 
 
 class AlertStatusRequest(CamelModel):
-    """告警处置。``status`` ∈ {verified, dismissed, handled}。"""
+    """告警处置。``status`` ∈ {pending, verified, dismissed, handled}。"""
 
-    status: str
+    status: Literal['pending', 'verified', 'dismissed', 'handled']
     note: str = ''
 
 
@@ -707,10 +706,10 @@ class OwnerLookupRequest(CamelModel):
 class PlateEstimateRequest(CamelModel):
     """车牌可读性估算（诊断用）。"""
 
-    bbox_width: float
-    bbox_height: float
-    frame_width: int = 352
-    frame_height: int = 288
+    bbox_width: float = Field(gt=0.0, le=1.0)
+    bbox_height: float = Field(gt=0.0, le=1.0)
+    frame_width: int = Field(default=352, gt=0)
+    frame_height: int = Field(default=288, gt=0)
 
 
 # ==========================================================================
@@ -724,8 +723,8 @@ class CitizenReportReviewRequest(CamelModel):
     缺少时服务层会直接拒绝。
     """
 
-    action: str = Field(description='approve | reject | duplicate')
-    reviewer: str
+    action: Literal['approve', 'reject', 'duplicate'] = Field(description='approve | reject | duplicate')
+    reviewer: str = ''
     note: str = ''
     #: 仅 approve 时有意义，可覆盖上报的默认紧急级别
     level: str = ''

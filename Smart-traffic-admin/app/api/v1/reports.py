@@ -94,6 +94,7 @@ def report_detail(report_no: str) -> dict[str, Any]:
 
 @router.post('/{report_no}/review', summary='复核上报')
 async def review_report(
+    request: Request,
     report_no: str,
     payload: CitizenReportReviewRequest,
 ) -> dict[str, Any]:
@@ -103,12 +104,13 @@ async def review_report(
     转事件失败不会让整个复核失败 —— 上报已核实这一事实仍需落库，
     事件可以后续补转。
     """
+    reviewer = get_current_user(request).officer_id or payload.reviewer
     try:
         report = await run_in_threadpool(
             citizen_report_service.review_report,
             report_no,
             action=payload.action,
-            reviewer=payload.reviewer,
+            reviewer=reviewer,
             note=payload.note,
             level=payload.level,
         )

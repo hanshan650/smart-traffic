@@ -26,6 +26,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { surveillanceApi } from '@/api'
 import { describeError } from '@/api/client'
 import EvidenceBar from '@/components/EvidenceBar.vue'
+import { useNotice } from '@/composables/useToast'
+import { formatServerTime } from '@/utils/time'
 import {
   ALERT_STATUS_COLOR,
   ALERT_STATUS_LABEL,
@@ -51,8 +53,7 @@ const alertStats = ref<{ total: number; withPlate: number; byStatus: Record<stri
 })
 
 const busy = ref(false)
-const message = ref('')
-const messageTone = ref<'ok' | 'warn' | 'danger'>('ok')
+const { message, tone: messageTone, notify } = useNotice(4500)
 const expanded = ref<Record<string, boolean>>({})
 const showAlgorithm = ref(false)
 const activeTab = ref<'verdicts' | 'alerts' | 'owner' | 'audits'>('verdicts')
@@ -103,12 +104,10 @@ const allVerdicts = computed(() => {
   return rows.sort((a, b) => b.verdict.stationarySeconds - a.verdict.stationarySeconds)
 })
 
-function notify(text: string, tone: 'ok' | 'warn' | 'danger' = 'ok'): void {
-  message.value = text
-  messageTone.value = tone
-  window.setTimeout(() => {
-    if (message.value === text) message.value = ''
-  }, 4500)
+function toIsoOrUndefined(val: string): string | undefined {
+  if (!val) return undefined
+  const date = new Date(val)
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
 }
 
 async function loadAlerts(): Promise<void> {
@@ -121,8 +120,8 @@ async function loadAlerts(): Promise<void> {
       pageSize: alertPageSize.value,
       cameraId: filters.cameraId || undefined,
       status: filters.status || undefined,
-      startTime: filters.startTime ? new Date(filters.startTime).toISOString() : undefined,
-      endTime: filters.endTime ? new Date(filters.endTime).toISOString() : undefined,
+      startTime: toIsoOrUndefined(filters.startTime),
+      endTime: toIsoOrUndefined(filters.endTime),
     })
     alerts.value = result.items
     alertTotal.value = result.total
@@ -291,26 +290,29 @@ function evidenceSum(alert: StallAlert): number {
 }
 
 function formatTime(value?: string | null): string {
-  if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString('zh-CN', { hour12: false })
+  return formatServerTime(value)
 }
+
+let unmounted = false
 
 onMounted(async () => {
   await refresh()
+  if (unmounted) return
   await loadAudits()
+  if (unmounted) return
   try {
     algorithm.value = await surveillanceApi.algorithm()
   } catch {
     // 说明性接口
   }
+  if (unmounted) return
   // 巡检会持续推进，用轮询跟上。5 秒足以覆盖默认 15 秒的巡检间隔，
   // 既不会太密也不会让界面显得卡住。
   timer = window.setInterval(refresh, 5000)
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
   if (timer) window.clearInterval(timer)
 })
 </script>
@@ -775,7 +777,13 @@ onBeforeUnmount(() => {
                 <td class="small text-dim">{{ item.reason }}</td>
                 <td class="mono small">{{ item.source }}</td>
                 <td>
-                  <span :class="item.outcome === 'found' ? 'tag-ok' : 'tag-faint'">
+                  <span
+                    :class="
+                      item.outcome === 'found' || item.outcome === 'success'
+                        ? 'tag-ok'
+                        : 'tag-faint'
+                    "
+                  >
                     {{ item.outcome }}
                   </span>
                 </td>

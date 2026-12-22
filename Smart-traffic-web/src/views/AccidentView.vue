@@ -80,18 +80,14 @@ const topEvidences = computed(() => withBars(simulation.value?.events[0]))
 const suppressSamples = computed(() => simulation.value?.suppressionSamples ?? [])
 
 /** 融合权重（从算法自描述的 config 中提取，避免硬编码） */
-const weights = computed<Record<string, number>>(() => {
-  const raw = info.value?.algorithm as
-    | { config?: { weights?: Record<string, number> } }
-    | undefined
-  return raw?.config?.weights ?? {}
-})
+const weights = computed<Record<string, number>>(
+  () => info.value?.algorithm?.config?.weights ?? {},
+)
 
 /** 进入 L3 所需的融合评分阈值 */
-const scoreThreshold = computed<number>(() => {
-  const raw = info.value?.algorithm as { config?: { scoreThreshold?: number } } | undefined
-  return raw?.config?.scoreThreshold ?? 0.55
-})
+const scoreThreshold = computed<number>(
+  () => info.value?.algorithm?.config?.scoreThreshold ?? 0.55,
+)
 
 /** 最高候选评分（事件为空时退回观察候选） */
 const topScore = computed(() => {

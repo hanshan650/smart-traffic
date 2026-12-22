@@ -113,7 +113,7 @@ async function submit(): Promise<void> {
 async function changeMode(next: TravelMode): Promise<void> {
   if (next === mode.value) return
   mode.value = next
-  if (!destination.value || !props.plan) return
+  if (!destination.value) return
   await start(destination.value)
 }
 

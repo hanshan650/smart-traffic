@@ -9,12 +9,13 @@
   瓦片使用 ``aspect-ratio`` 布局，父容器滚动时不会重排。
 -->
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import VideoLightbox from '@/components/VideoLightbox.vue'
 import VideoTile from '@/components/VideoTile.vue'
 import { detectionApi } from '@/api'
 import { describeError } from '@/api/client'
+import { useNotice } from '@/composables/useToast'
 import { useVideoStore } from '@/stores/video'
 import { buildCameraLabel } from '@/utils/camera'
 import type { CongestionLevel } from '@/types/api'
@@ -41,10 +42,8 @@ const busy = ref(false)
 const showLabels = ref(false)
 /** 当前放大查看的那一路；``null`` 表示未打开 */
 const expanded = ref<WallCamera | null>(null)
-const message = ref('')
-const messageTone = ref<'ok' | 'warn' | 'danger'>('ok')
-
-let messageTimer: ReturnType<typeof setTimeout> | null = null
+const { message, tone: messageTone, notify } = useNotice(4000)
+let unmounted = false
 
 const occupied = computed(() => wallCameras.value.map((cam) => cam.cameraNum))
 const totalVehicles = computed(() =>
@@ -53,15 +52,6 @@ const totalVehicles = computed(() =>
 const congestedCount = computed(
   () => wallCameras.value.filter((cam) => cam.congestionLevel !== 'normal').length,
 )
-
-function notify(text: string, tone: 'ok' | 'warn' | 'danger' = 'ok'): void {
-  message.value = text
-  messageTone.value = tone
-  if (messageTimer !== null) clearTimeout(messageTimer)
-  messageTimer = setTimeout(() => {
-    message.value = ''
-  }, 4000)
-}
 
 /** 逐路拉取流地址后追加到墙 */
 async function appendCameras(
@@ -77,8 +67,10 @@ async function appendCameras(
   let failed = 0
 
   for (const target of fresh) {
+    if (unmounted) return
     try {
       const streamUrl = await videoStore.getStreamUrl(target.cameraNum)
+      if (unmounted) return
       wallCameras.value.push({
         ...target,
         streamUrl,
@@ -107,20 +99,20 @@ async function appendCameras(
 
 /** 随机加载一批摄像头 */
 async function loadRandom(count = 6): Promise<void> {
-  const added = await videoStore.loadCameras(count, true)
-  if (added === 0) {
+  // 先拉取新点位；监控墙为空时重置列表，避免 MainLayout 预加载占满单路离线源导致返回 0
+  await videoStore.loadCameras(count, wallCameras.value.length > 0)
+
+  const unused = videoStore.cameras.filter((cam) => !occupied.value.includes(cam.cameraNum))
+  if (!unused.length) {
     notify(videoStore.error || '没有更多可用的摄像头', 'warn')
     return
   }
 
-  const pending = videoStore.cameras
-    .filter((cam) => !occupied.value.includes(cam.cameraNum))
-    .slice(0, added)
-    .map((cam, index) => ({
-      cameraNum: cam.cameraNum,
-      label: buildCameraLabel(cam),
-      roadId: `W${String(wallCameras.value.length + index + 1).padStart(3, '0')}`,
-    }))
+  const pending = unused.slice(0, count).map((cam, index) => ({
+    cameraNum: cam.cameraNum,
+    label: buildCameraLabel(cam),
+    roadId: `W${String(wallCameras.value.length + index + 1).padStart(3, '0')}`,
+  }))
 
   await appendCameras(pending)
 }
@@ -170,6 +162,7 @@ async function detectOne(cameraNum: string): Promise<void> {
   target.detecting = true
   try {
     const result = await detectionApi.flow({
+      source: videoStore.currentSourceKey,
       cameraNum,
       roadId: target.roadId,
       frameCount: 10,
@@ -215,6 +208,15 @@ function refreshStreams(): void {
   notify('已清空监控墙', 'ok')
 }
 
+async function onSourceChange(event: Event): Promise<void> {
+  const key = (event.target as HTMLSelectElement).value
+  if (!key || key === videoStore.currentSourceKey) return
+  wallCameras.value = []
+  expanded.value = null
+  videoStore.setSource(key)
+  await loadRandom(6)
+}
+
 /** 打开某一路的放大视图 */
 function expandCamera(cameraNum: string): void {
   expanded.value = wallCameras.value.find((cam) => cam.cameraNum === cameraNum) ?? null
@@ -230,6 +232,10 @@ onMounted(() => {
   if (!videoStore.sources.length) {
     void videoStore.loadSources()
   }
+})
+
+onBeforeUnmount(() => {
+  unmounted = true
 })
 
 defineExpose({ columns })
@@ -291,7 +297,24 @@ defineExpose({ columns })
         <span class="badge" :class="congestedCount ? 'badge-warn' : 'badge-ok'">
           ▲ {{ congestedCount }} 拥堵
         </span>
-        <span class="badge badge-muted">{{ videoStore.sourceName || '—' }}</span>
+        <select
+          v-if="videoStore.sources.length"
+          class="select select-sm"
+          :value="videoStore.currentSourceKey"
+          :disabled="busy"
+          title="切换视频源"
+          @change="onSourceChange"
+        >
+          <option
+            v-for="src in videoStore.sources"
+            :key="src.key"
+            :value="src.key"
+            :disabled="!src.available"
+          >
+            {{ src.displayName }}{{ src.available ? '' : '（仅接入位）' }}
+          </option>
+        </select>
+        <span v-else class="badge badge-muted">{{ videoStore.sourceName || '—' }}</span>
       </div>
     </section>
 
@@ -300,7 +323,11 @@ defineExpose({ columns })
     </Transition>
 
     <!-- 视频网格 -->
-    <section v-if="wallCameras.length" class="wall" :style="{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }">
+    <section
+      v-if="wallCameras.length"
+      class="wall"
+      :style="{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }"
+    >
       <VideoTile
         v-for="cam in wallCameras"
         :key="cam.cameraNum"
@@ -318,20 +345,7 @@ defineExpose({ columns })
       />
     </section>
 
-    <!-- 放大查看 -->
-    <VideoLightbox
-      v-if="expanded"
-      :camera-num="expanded.cameraNum"
-      :label="expanded.label"
-      :stream-url="expanded.streamUrl"
-      :detecting="expanded.detecting"
-      :total-vehicles="expanded.totalVehicles"
-      :congestion-level="expanded.congestionLevel"
-      @detect="detectOne"
-      @close="expanded = null"
-    />
-
-    <!-- 空状态 -->
+    <!-- 空状态（紧跟 v-if="wallCameras.length"，不可被 v-if="expanded" 打断） -->
     <section v-else class="panel empty-state">
       <div class="empty-icon">▦</div>
       <div class="empty-title">监控墙为空</div>
@@ -351,6 +365,19 @@ defineExpose({ columns })
         {{ videoStore.hint }}
       </p>
     </section>
+
+    <!-- 放大查看 -->
+    <VideoLightbox
+      v-if="expanded"
+      :camera-num="expanded.cameraNum"
+      :label="expanded.label"
+      :stream-url="expanded.streamUrl"
+      :detecting="expanded.detecting"
+      :total-vehicles="expanded.totalVehicles"
+      :congestion-level="expanded.congestionLevel"
+      @detect="detectOne"
+      @close="expanded = null"
+    />
   </div>
 </template>
 

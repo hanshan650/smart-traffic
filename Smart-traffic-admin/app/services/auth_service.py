@@ -33,6 +33,9 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
 
+from pymongo import ReturnDocument
+from pymongo.errors import PyMongoError
+
 from app.core.config import settings
 from app.db import mongo
 
@@ -216,40 +219,57 @@ def create_session(officer_id: str, role: str, name: str = '', unit: str = '') -
     return token
 
 
+_TOUCH_CACHE: dict[str, float] = {}
+_TOUCH_LOCK = threading.Lock()
+
+
 def get_session(token: str) -> dict[str, Any] | None:
-    """按 cookie 值取会话（带进程内短缓存）。过期的一并清掉 ——
-    TTL 索引是分钟级延迟的，不能只靠它。"""
+    """按 cookie 值取会话（带进程内短缓存）。过期的一并清掉。"""
     if not token:
         return None
 
     key = _token_digest(token)
     document = _cache_get(key)
     if document is None:
-        document = _collection().find_one({'token_hash': key})
+        try:
+            document = _collection().find_one({'token_hash': key})
+        except PyMongoError as exc:
+            raise AuthError(f'会话校验失败：{exc}', status_code=503) from exc
         if not document:
             return None
         _cache_put(key, document)
 
     if document.get('expires_at') and document['expires_at'] < datetime.utcnow():
         _cache_drop(key)
-        _collection().delete_one({'_id': document['_id']})
+        try:
+            _collection().delete_one({'_id': document['_id']})
+        except PyMongoError:
+            pass
         return None
     return document
 
 
 def touch_session(token: str) -> None:
-    """记录最近活跃时间，按 ``_SESSION_TOUCH_SECONDS`` 节流。
-
-    条件写入把"是否该更新"交给数据库判断，避免先读一次再写一次；
-    失败也不影响本次响应。
-    """
+    """记录最近活跃时间，先在进程内按 ``_SESSION_TOUCH_SECONDS`` 节流，避免高频写库。"""
     if not token:
         return
+    digest = _token_digest(token)
+    now_mono = time.monotonic()
+    with _TOUCH_LOCK:
+        last_touch = _TOUCH_CACHE.get(digest, 0.0)
+        if now_mono - last_touch < _SESSION_TOUCH_SECONDS:
+            return
+        _TOUCH_CACHE[digest] = now_mono
+        if len(_TOUCH_CACHE) > 2048:
+            cutoff = now_mono - _SESSION_TOUCH_SECONDS * 2
+            for k in [k for k, v in _TOUCH_CACHE.items() if v < cutoff]:
+                del _TOUCH_CACHE[k]
+
     now = datetime.utcnow()
     try:
         _collection().update_one(
             {
-                'token_hash': _token_digest(token),
+                'token_hash': digest,
                 'last_seen_at': {
                     '$lt': now - timedelta(seconds=_SESSION_TOUCH_SECONDS)
                 },
@@ -271,13 +291,15 @@ def revoke_session(token: str) -> None:
 
 
 def revoke_all(officer_id: str) -> int:
-    """踢掉某人的全部会话。改密码后必须调用 —— 否则旧会话仍然有效，
-    而"改了密码却没把别人踢下去"是最容易被忽略的漏洞。"""
-    # 缓存没法按 officer_id 精确失效（缓存键是 token），整体清掉。
-    # 这是低频操作，代价可接受
+    """踢掉某人的全部会话。改密码后必须调用。"""
     _cache_clear()
-    result = _collection().delete_many({'officer_id': officer_id})
-    return int(result.deleted_count)
+    with _TOUCH_LOCK:
+        _TOUCH_CACHE.clear()
+    try:
+        result = _collection().delete_many({'officer_id': officer_id})
+        return int(result.deleted_count)
+    except PyMongoError as exc:
+        raise AuthError(f'清理会话失败：{exc}', status_code=503) from exc
 
 
 def active_sessions(officer_id: str) -> int:
@@ -376,18 +398,24 @@ def authenticate(officer_id: str, password: str) -> dict[str, Any]:
 
 
 def _record_failure(officer_service, officer_id: str, credential: dict[str, Any]) -> None:
-    """累计失败次数，达到阈值就锁定一段时间。"""
-    failed = int(credential.get('failed_attempts') or 0) + 1
-    fields: dict[str, Any] = {'failed_attempts': failed}
-    if failed >= MAX_FAILED_ATTEMPTS:
-        fields['locked_until'] = datetime.utcnow() + timedelta(minutes=LOCK_MINUTES)
-        # 锁定时把计数归零，解锁后重新计数。
-        # 否则一次锁定后只要再错一次就永久锁死
-        fields['failed_attempts'] = 0
+    """原子累计失败次数，达到阈值即锁定，防并发暴力破解绕过。"""
     try:
-        officer_service.update_auth_state(officer_id, fields)
+        doc = mongo.get_db()['officers'].find_one_and_update(
+            {'officer_id': officer_id},
+            {'$inc': {'failed_attempts': 1}},
+            projection={'failed_attempts': 1},
+            return_document=ReturnDocument.AFTER,
+        )
+        failed = int((doc or {}).get('failed_attempts') or 0)
+        if failed >= MAX_FAILED_ATTEMPTS:
+            officer_service.update_auth_state(
+                officer_id,
+                {
+                    'locked_until': datetime.utcnow() + timedelta(minutes=LOCK_MINUTES),
+                    'failed_attempts': 0,
+                },
+            )
     except Exception:
-        # 计数写不进去也不该把登录响应变成 500
         pass
 
 

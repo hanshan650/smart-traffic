@@ -11,11 +11,48 @@
  * 需先做坐标转换，否则会有数百米偏移。
  */
 import AMapLoader from '@amap/amap-jsapi-loader'
-import { ref, shallowRef } from 'vue'
+import { getCurrentInstance, onBeforeUnmount, ref, shallowRef } from 'vue'
 
 import { useSystemStore } from '@/stores/system'
 
-let loaderPromise: Promise<any> | null = null
+/** 高德命名空间（`AMapLoader.load()` 返回值），与地图实例区分以避免误传 */
+export interface AmapNamespace {
+  Map: new (container: string | HTMLElement, opts?: Record<string, unknown>) => AmapMapInstance
+  TileLayer: {
+    Traffic: new (opts?: Record<string, unknown>) => any
+  }
+  LngLat: new (lng: number, lat: number) => any
+  Driving: new (opts?: Record<string, unknown>) => any
+  Walking: new (opts?: Record<string, unknown>) => any
+  Riding: new (opts?: Record<string, unknown>) => any
+  AutoComplete: new (opts?: Record<string, unknown>) => any
+  Geocoder: new (opts?: Record<string, unknown>) => any
+  DrivingPolicy?: { LEAST_TIME?: unknown }
+  [key: string]: any
+}
+
+/** 高德地图实例（`new AMap.Map(...)` 返回值） */
+export interface AmapMapInstance {
+  add: (overlays: unknown) => void
+  remove: (overlays: unknown) => void
+  clearMap?: () => void
+  destroy?: () => void
+  setMapStyle?: (style: string) => void
+  setFitView: (...args: any[]) => void
+  setCenter: (center: [number, number]) => void
+  setZoom: (zoom: number) => void
+  setZoomAndCenter: (zoom: number, center: [number, number], immediately?: boolean) => void
+  getCenter?: () => { lng: number; lat: number }
+  getZoom?: () => number
+  setPitch?: (deg: number, immediately?: boolean, durationMs?: number) => void
+  setRotation?: (deg: number) => void
+  setStatus?: (status: Record<string, unknown>) => void
+  on?: (event: string, cb: (...args: any[]) => void) => void
+  off?: (event: string, cb: (...args: any[]) => void) => void
+  [key: string]: any
+}
+
+let loaderPromise: Promise<AmapNamespace> | null = null
 
 /** 高德 JS API 会读取该全局变量做安全校验 */
 declare global {
@@ -32,7 +69,7 @@ declare global {
  * 否则加载会失败并报 ``INVALID_USER_SCODE``（即使 Key 本身完全正确）。
  * 该变量在控制台与 Key 配对生成。
  */
-export function loadAmap(key: string, securityCode = ''): Promise<any> {
+export function loadAmap(key: string, securityCode = ''): Promise<AmapNamespace> {
   if (!key) {
     return Promise.reject(new Error('未配置高德 JS API Key，请在 backend/.env 设置 AMAP_JS_KEY'))
   }
@@ -141,12 +178,13 @@ export function webglAvailable(): boolean {
 }
 
 export function useAmap() {
-  const map = shallowRef<any>(null)
-  const AMap = shallowRef<any>(null)
+  const map = shallowRef<AmapMapInstance | null>(null)
+  const AMap = shallowRef<AmapNamespace | null>(null)
   const trafficLayer = shallowRef<any>(null)
 
   const loading = ref(false)
   const error = ref('')
+  let unmounted = false
 
   /** 当前视图模式。构造后由 `switchViewMode` 维护 */
   const viewMode = ref<'2D' | '3D'>('2D')
@@ -174,7 +212,7 @@ export function useAmap() {
    * 创建地图实例。
    * Key 缺省时从 systemStore 的运行时配置中读取。
    */
-  async function create(options: CreateMapOptions): Promise<any | null> {
+  async function create(options: CreateMapOptions): Promise<AmapMapInstance | null> {
     const systemStore = useSystemStore()
     const key = systemStore.config?.amapJsKey ?? ''
     const securityCode = systemStore.config?.amapJsSecurityCode ?? ''
@@ -184,6 +222,7 @@ export function useAmap() {
 
     try {
       const api = await loadAmap(key, securityCode)
+      if (unmounted) return null
       AMap.value = api
 
       const center = options.center ??
@@ -301,11 +340,13 @@ export function useAmap() {
         // 把"放平"演出来，而不是直接换成另一张图
         instance.setPitch?.(0, false, 420)
         await wait(440)
+        if (unmounted) return false
       }
 
       viewSwitching.value = true
       // 等遮罩淡入（CSS 0.16s）再拆地图，否则会先看到一帧空白
       await wait(150)
+      if (unmounted) return false
       destroy()
 
       let created = await create({
@@ -316,6 +357,7 @@ export function useAmap() {
         // 3D 先按 0 建，建好后再把俯仰角抬起来 —— 这样才有"立起来"的动画
         pitch: 0,
       })
+      if (unmounted) return false
 
       if (!created && mode === '3D') {
         created = await create({
@@ -325,6 +367,7 @@ export function useAmap() {
           viewMode: '2D',
           pitch: 0,
         })
+        if (unmounted) return false
         options.draw?.()
         options.after?.()
         return false
@@ -338,17 +381,22 @@ export function useAmap() {
       viewSwitching.value = false
       switching = false
 
-      // 3D 的抬头动画放在遮罩淡出之后，用户才能看见
-      if (mode === '3D' && viewMode.value === '3D' && map.value) {
-        map.value.setPitch?.(pitch, false, 650)
-      }
+      if (!unmounted) {
+        // 3D 的抬头动画放在遮罩淡出之后，用户才能看见
+        if (mode === '3D' && viewMode.value === '3D' && map.value) {
+          map.value.setPitch?.(pitch, false, 650)
+        }
 
-      const next = pendingMode
-      const nextOptions = pendingOptions
-      pendingMode = null
-      pendingOptions = null
-      if (next && next !== viewMode.value) {
-        void switchViewMode(next, nextOptions ?? options)
+        const next = pendingMode
+        const nextOptions = pendingOptions
+        pendingMode = null
+        pendingOptions = null
+        if (next && next !== viewMode.value) {
+          void switchViewMode(next, nextOptions ?? options)
+        }
+      } else {
+        pendingMode = null
+        pendingOptions = null
       }
     }
   }
@@ -390,6 +438,15 @@ export function useAmap() {
     map.value?.destroy?.()
     map.value = null
     trafficLayer.value = null
+  }
+
+  if (getCurrentInstance()) {
+    onBeforeUnmount(() => {
+      unmounted = true
+      pendingMode = null
+      pendingOptions = null
+      destroy()
+    })
   }
 
   return {

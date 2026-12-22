@@ -13,11 +13,12 @@
   定位经常拿不到，不能因此卡住上报。
 -->
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { citizenReportApi, publicApi } from '@/api/citizen'
 import { describeError } from '@/api/client'
+import { getCurrentLocation } from '@/utils/locationPermission'
 import { rememberReport } from '@/utils/myReports'
 import type { CitizenReportCreateResponse, CitizenReportOptions } from '@/types/citizen'
 
@@ -77,31 +78,27 @@ function clearImage(): void {
   image.value = null
 }
 
-function locate(): void {
-  if (!navigator.geolocation) {
-    locationHint.value = '当前浏览器不支持定位，请手动填写位置'
-    return
-  }
+async function locate(): Promise<void> {
   locating.value = true
   locationHint.value = '正在定位…'
-  navigator.geolocation.getCurrentPosition(
-    (position) => {
-      form.value.latitude = Number(position.coords.latitude.toFixed(6))
-      form.value.longitude = Number(position.coords.longitude.toFixed(6))
-      locating.value = false
-      locationHint.value = `已定位：${form.value.latitude}, ${form.value.longitude}`
-    },
-    (err) => {
-      locating.value = false
-      // 定位失败是常态（隧道、室内、未授权），不该显示成错误
-      locationHint.value =
-        err.code === err.PERMISSION_DENIED
-          ? '未获得定位授权，请手动填写位置'
-          : '定位失败，请手动填写位置'
-    },
-    { timeout: 8000, enableHighAccuracy: false },
-  )
+  const fix = await getCurrentLocation()
+  locating.value = false
+  if (fix.ok) {
+    form.value.latitude = Number(fix.latitude.toFixed(6))
+    form.value.longitude = Number(fix.longitude.toFixed(6))
+    locationHint.value = `已定位（GCJ-02）：${form.value.latitude}, ${form.value.longitude}`
+  } else {
+    // 定位失败是常态（隧道、室内、未授权），不该显示成错误
+    locationHint.value = fix.message || '定位失败，请手动填写位置'
+  }
 }
+
+onBeforeUnmount(() => {
+  if (imagePreview.value) {
+    URL.revokeObjectURL(imagePreview.value)
+    imagePreview.value = ''
+  }
+})
 
 async function submit(): Promise<void> {
   if (!canSubmit.value) {

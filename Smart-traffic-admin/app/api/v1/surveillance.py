@@ -27,10 +27,12 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
+from pymongo.errors import PyMongoError
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.security import get_current_user
 from app.models.schemas import (
     AlertStatusRequest,
     OwnerLookupRequest,
@@ -135,14 +137,20 @@ def list_alerts(
             )
 
     effective_page_size = limit or page_size
-    result = surveillance_service.query_alerts(
-        page=page,
-        page_size=effective_page_size,
-        camera_id=camera_id,
-        status=status,
-        start_time=start_time,
-        end_time=end_time,
-    )
+    try:
+        result = surveillance_service.query_alerts(
+            page=page,
+            page_size=effective_page_size,
+            camera_id=camera_id,
+            status=status,
+            start_time=start_time,
+            end_time=end_time,
+        )
+    except PyMongoError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={'success': False, 'error': f'查询告警失败：{exc}', 'hint': '请确认 MongoDB 已启动'},
+        ) from exc
     total_pages = (result['total'] + effective_page_size - 1) // effective_page_size
     return {
         'success': True,
@@ -271,7 +279,7 @@ def estimate_plate(payload: PlateEstimateRequest) -> dict[str, Any]:
 
 
 @router.post('/owner-lookup', summary='车主信息查询')
-async def lookup_owner(payload: OwnerLookupRequest) -> dict[str, Any]:
+async def lookup_owner(request: Request, payload: OwnerLookupRequest) -> dict[str, Any]:
     """按车牌查询车主信息。
 
     **合规约束在服务层强制执行**，不依赖调用方自觉：
@@ -282,11 +290,12 @@ async def lookup_owner(payload: OwnerLookupRequest) -> dict[str, Any]:
 
     通道不可用时返回 ``available=false`` 与原因，而不是编造数据。
     """
+    operator = get_current_user(request).officer_id or payload.operator
     try:
         record, audit = await run_in_threadpool(
             owner_lookup.query_owner,
             payload.plate,
-            operator=payload.operator,
+            operator=operator,
             reason=payload.reason,
             purpose=payload.purpose,
             provider_key=payload.provider or settings.surveillance_owner_provider,
@@ -323,12 +332,15 @@ def list_audits(
     """
     items: list[dict[str, Any]] = owner_lookup.list_audits(limit=limit, plate=plate)
     for item in items:
+        if '_id' in item and 'id' not in item:
+            item['id'] = str(item.pop('_id'))
         at = item.get('at')
         if hasattr(at, 'isoformat'):
             item['at'] = at.isoformat()
+    stats = owner_lookup.audit_stats()
     return {
         'success': True,
-        'total': len(items),
+        'total': stats.get('total', len(items)),
         'items': items,
-        'stats': owner_lookup.audit_stats(),
+        'stats': stats,
     }

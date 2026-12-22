@@ -31,7 +31,11 @@ from app.models.schemas import (
 )
 from app.realtime import ws_manager
 from app.services import officer_service
-from app.services.officer_service import OfficerError
+from app.services.officer_service import (
+    OfficerConflictError,
+    OfficerError,
+    OfficerUnavailableError,
+)
 
 router = APIRouter(prefix='/officers', tags=['警员'])
 
@@ -135,6 +139,8 @@ def update_officer_location(
     """
     try:
         officer = officer_service.update_location(officer_id, payload)
+    except OfficerUnavailableError as exc:
+        raise _service_unavailable(exc) from exc
     except OfficerError as exc:
         raise _bad_request(exc) from exc
 
@@ -152,8 +158,11 @@ def update_officer_location(
 def create_officer(payload: OfficerCreate) -> Officer:
     try:
         return officer_service.create_officer(payload)
+    except OfficerConflictError as exc:
+        raise HTTPException(status_code=409, detail={'success': False, 'error': str(exc)}) from exc
+    except OfficerUnavailableError as exc:
+        raise _service_unavailable(exc) from exc
     except OfficerError as exc:
-        # 警号重复属参数问题，给 400 而非 503
         raise _bad_request(exc) from exc
 
 
@@ -177,6 +186,8 @@ def get_officer(officer_id: str) -> Officer:
 def update_officer(officer_id: str, payload: OfficerUpdate) -> Officer:
     try:
         officer = officer_service.update_officer(officer_id, payload)
+    except OfficerUnavailableError as exc:
+        raise _service_unavailable(exc) from exc
     except OfficerError as exc:
         raise _bad_request(exc) from exc
 

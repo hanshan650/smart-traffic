@@ -25,10 +25,14 @@
 """
 from __future__ import annotations
 
+import math
+import threading
 from typing import Any
 
 from app.core.config import settings
 from app.models.schemas import CongestionLevel, Intersection, RoadNetwork, RoadSegment
+
+_NETWORK_LOCK = threading.Lock()
 
 # ==========================================================================
 # 静态拓扑数据
@@ -142,45 +146,60 @@ def list_segments() -> list[RoadSegment]:
 
 
 def apply_congestion(levels: dict[str, CongestionLevel]) -> int:
-    """把实时拥堵等级叠加到路网上。
-
-    :param levels: ``{road_id: CongestionLevel}``
-    :return: 实际更新的路段数
-
-    就地修改 ``_NETWORK`` 中的路段对象，因此后续 ``get_network()``
-    会自动携带最新状态，无需重新构造路网。
-    """
+    """把实时拥堵等级叠加到路网上。"""
     updated = 0
-    for road_id, level in levels.items():
-        segment = _ROAD_INDEX.get(road_id)
-        if segment is not None:
-            segment.congestion_level = level
-            updated += 1
+    with _NETWORK_LOCK:
+        for road_id, level in levels.items():
+            segment = _ROAD_INDEX.get(road_id)
+            if segment is not None:
+                segment.congestion_level = level
+                updated += 1
     return updated
 
 
 def reset_congestion() -> None:
     """把所有路段恢复为畅通（用于演示数据重置）。"""
-    for segment in _NETWORK.roads:
-        segment.congestion_level = CongestionLevel.NORMAL
+    with _NETWORK_LOCK:
+        for segment in _NETWORK.roads:
+            segment.congestion_level = CongestionLevel.NORMAL
+
+
+def _point_to_segment_sq(
+    lng: float,
+    lat: float,
+    p0: list[float],
+    p1: list[float],
+    cos_lat: float,
+) -> float:
+    x0, y0 = p0[0] * cos_lat, p0[1]
+    x1, y1 = p1[0] * cos_lat, p1[1]
+    px, py = lng * cos_lat, lat
+    dx, dy = x1 - x0, y1 - y0
+    len_sq = dx * dx + dy * dy
+    if len_sq <= 1e-18:
+        return (px - x0) ** 2 + (py - y0) ** 2
+    t = max(0.0, min(1.0, ((px - x0) * dx + (py - y0) * dy) / len_sq))
+    proj_x = x0 + t * dx
+    proj_y = y0 + t * dy
+    return (px - proj_x) ** 2 + (py - proj_y) ** 2
 
 
 def nearest_road(lng: float, lat: float) -> RoadSegment | None:
-    """按端点距离找出最近路段，用于把摄像头归属到上海路网。
-
-    注意：河南摄像头的坐标（110~116°E）与上海（121°E）相距甚远，
-    因此该函数对河南摄像头会返回距离最小的路段，但**语义上不应使用**。
-    真实归属判断应由调用方按坐标范围先行筛选。
-    """
+    """按点到折线段的最近距离找出最近路段，用于把摄像头归属到上海路网。"""
     if not _NETWORK.roads:
         return None
 
+    cos_lat = math.cos(math.radians(lat))
+
     def squared_distance(segment: RoadSegment) -> float:
-        if not segment.polyline:
+        pts = segment.polyline
+        if not pts:
             return float('inf')
+        if len(pts) == 1:
+            return ((pts[0][0] - lng) * cos_lat) ** 2 + (pts[0][1] - lat) ** 2
         return min(
-            (point[0] - lng) ** 2 + (point[1] - lat) ** 2
-            for point in segment.polyline
+            _point_to_segment_sq(lng, lat, pts[i], pts[i + 1], cos_lat)
+            for i in range(len(pts) - 1)
         )
 
     return min(_NETWORK.roads, key=squared_distance)

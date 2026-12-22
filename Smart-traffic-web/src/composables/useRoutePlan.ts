@@ -21,6 +21,7 @@
 
 import { ref } from 'vue'
 
+import type { AmapNamespace } from '@/composables/useAmap'
 import { travelModeMeta } from '@/utils/routePlan'
 import type { RoutePlan, TravelMode } from '@/utils/routePlan'
 import type { Ref } from 'vue'
@@ -47,10 +48,12 @@ export interface PlanSearchParams {
  */
 const SEARCH_TIMEOUT_MS = 15_000
 
-export function useRoutePlan(amap: Ref<any>) {
+export function useRoutePlan(amap: Ref<AmapNamespace | null>) {
   const planning = ref(false)
   const error = ref('')
   const suggestions = ref<PlaceSuggestion[]>([])
+  let inFlightPlans = 0
+  let autocompleteSeq = 0
 
   /** 插件实例按方式缓存：每次 new 都会重新初始化，白白多一次请求 */
   const engines = new Map<TravelMode, any>()
@@ -121,6 +124,7 @@ export function useRoutePlan(amap: Ref<any>) {
       return Promise.resolve(null)
     }
 
+    inFlightPlans += 1
     planning.value = true
     error.value = ''
 
@@ -132,7 +136,8 @@ export function useRoutePlan(amap: Ref<any>) {
         if (settled) return
         settled = true
         if (timer !== undefined) window.clearTimeout(timer)
-        planning.value = false
+        inFlightPlans = Math.max(0, inFlightPlans - 1)
+        planning.value = inFlightPlans > 0
         error.value = message
         resolve(plan)
       }
@@ -177,6 +182,7 @@ export function useRoutePlan(amap: Ref<any>) {
   function autocomplete(keyword: string): void {
     const api = amap.value
     const text = keyword.trim()
+    const seq = ++autocompleteSeq
 
     if (!api?.AutoComplete || text.length < 2) {
       suggestions.value = []
@@ -189,6 +195,7 @@ export function useRoutePlan(amap: Ref<any>) {
     }
 
     places.search(text, (status: string, result: any) => {
+      if (seq !== autocompleteSeq) return
       if (status !== 'complete' || !Array.isArray(result?.tips)) {
         suggestions.value = []
         return

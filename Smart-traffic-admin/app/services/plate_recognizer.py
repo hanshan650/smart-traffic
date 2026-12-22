@@ -169,11 +169,12 @@ class PlateRecognizer(ABC):
 
         # ---- 预检：读不出就不调用引擎，直接给出可解释的结论 ----
         if level == 'unreadable':
+            box_px = f'{vehicle_bbox.w * frame_width:.1f}' if vehicle_bbox is not None else '0.0'
             return PlateResult(
                 ok=False,
                 engine=self.key,
                 message=(
-                    f'{note}。估算依据：车辆框 {vehicle_bbox.w * frame_width:.1f} px 宽，'
+                    f'{note}。估算依据：车辆框 {box_px} px 宽，'
                     f'按车牌占车宽 {PLATE_TO_VEHICLE_WIDTH:.0%} 反推得车牌字符高度。'
                     '需接入高分辨率卡口相机'
                 ),

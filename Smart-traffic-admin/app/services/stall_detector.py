@@ -274,11 +274,8 @@ def stationary_span(
 ) -> tuple[int, float, float]:
     """求轨迹尾部的连续静止段。
 
-    以**最后一个观测点作为锚点**，从后向前扫描，直到某个点偏离锚点超过
-    阈值为止。返回该段的起点索引、持续时长（秒）与最大偏离。
-
-    用锚点而非逐帧差分的原因见模块文档：抖动是零均值的（锚点法能消除），
-    漂移是累积的（锚点法能保留，正是我们想要的语义）。
+    以尾部最近若干帧的中位中心作为稳定锚点（避免末帧单帧框抖动把
+    几十秒的静止段归零），从后向前扫描直到偏离超过阈值为止。
 
     :return: ``(起点索引, 持续时长秒, 最大偏离)``
     """
@@ -286,14 +283,24 @@ def stationary_span(
     if len(points) < 2:
         return (0, 0.0, 0.0)
 
-    anchor_x, anchor_y = points[-1].center
+    tail = points[-min(3, len(points)) :]
+    xs = sorted(p.center[0] for p in tail)
+    ys = sorted(p.center[1] for p in tail)
+    anchor_x = xs[len(xs) // 2]
+    anchor_y = ys[len(ys) // 2]
+
     start = len(points) - 1
     max_offset = 0.0
+    outlier_budget = 1 if len(points) >= 5 else 0
 
-    for index in range(len(points) - 2, -1, -1):
+    for index in range(len(points) - 1, -1, -1):
         x, y = points[index].center
         offset = math.hypot(x - anchor_x, y - anchor_y)
         if offset > displacement_threshold:
+            if index == len(points) - 1 and outlier_budget > 0:
+                # 仅末帧单帧尖峰抖动时容忍 1 帧，避免误重置长时间静止记录
+                outlier_budget -= 1
+                continue
             break
         max_offset = max(max_offset, offset)
         start = index
@@ -404,8 +411,16 @@ def detect_stalls(
         ``max_age`` 而残留的轨迹。持续巡检场景**必须传该参数**。
     """
     config = config or StallConfig()
+    fresh_vehicle_tracks: list[Track] = []
+    for track in tracks:
+        if track.class_name not in STALL_CLASSES:
+            continue
+        if now is not None and (now - track.last.timestamp) > config.max_observation_gap:
+            continue
+        fresh_vehicle_tracks.append(track)
+
     outcome = StallOutcome(
-        track_count=len(tracks),
+        track_count=len(fresh_vehicle_tracks),
         zone_type=zone_type,
         zone_label=ZONE_TYPE_LABEL.get(zone_type, zone_type),
         zone_exempt=parking_allowed,
@@ -413,16 +428,8 @@ def detect_stalls(
     )
 
     # ---- 第一遍：找出所有静止目标，用于计算同步静止占比 ----
-    # 占比必须在评分前算出来，因为"孤立性"判据依赖它 —— 这是判据之间的
-    # 唯一依赖关系，刻意保持单向，避免出现循环引用难以解释。
     raw: list[tuple[Track, int, float, float]] = []
-    for track in tracks:
-        if track.class_name not in STALL_CLASSES:
-            continue
-        # 观测新鲜度：最后一帧观测太旧说明目标已离开画面，
-        # 而不是停在原地（详见 StallConfig.max_observation_gap）
-        if now is not None and (now - track.last.timestamp) > config.max_observation_gap:
-            continue
+    for track in fresh_vehicle_tracks:
         start, seconds, offset = stationary_span(track, config.displacement_threshold)
         if seconds > 0:
             raw.append((track, start, seconds, offset))
@@ -476,9 +483,6 @@ def detect_stalls(
             continue
 
         score = sum(item.contribution for item in evidences)
-
-        if track.class_name in ('pedestrian',):
-            score *= config.vulnerable_penalty
 
         suppressed = False
         reason = ''

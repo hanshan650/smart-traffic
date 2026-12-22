@@ -179,7 +179,9 @@ class LookupAudit:
 def _persist_audit(audit: LookupAudit) -> bool:
     """写入审计记录。失败返回 False，由调用方在响应中标记。"""
     try:
-        get_db()[AUDIT_COLLECTION].insert_one(audit.to_dict())
+        payload = audit.to_dict()
+        payload['persisted'] = True
+        get_db()[AUDIT_COLLECTION].insert_one(payload)
         return True
     except Exception:  # noqa: BLE001 - 审计失败不应中断查询
         return False

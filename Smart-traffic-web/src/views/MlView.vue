@@ -14,6 +14,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { mlApi } from '@/api'
 import { describeError } from '@/api/client'
 import { CONGESTION_COLOR, CONGESTION_LABEL } from '@/types/api'
+import { formatServerTime, parseServerTime } from '@/utils/time'
 import type {
   AccidentForecastResponse,
   AccidentMetricsResponse,
@@ -41,6 +42,17 @@ const selectedAccRoadId = ref('')
 const showBaselines = ref(true)
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let unmounted = false
+
+function formatTrainedTime(value?: string | null): string {
+  return value ? formatServerTime(value) : '—'
+}
+
+function formatClock(value?: string | null): string {
+  const parsed = parseServerTime(value)
+  if (!parsed) return value?.slice(11, 16) ?? ''
+  return parsed.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
+}
 
 const flowRoads = computed(() => forecastData.value?.items ?? [])
 const selectedFlowRoad = computed<RoadFlowForecast | null>(() => {
@@ -297,10 +309,15 @@ async function triggerTrain(target: 'all' | 'flow' | 'accident'): Promise<void> 
 }
 
 function startPolling(): void {
-  if (pollTimer) return
+  if (pollTimer || unmounted) return
   pollTimer = setInterval(async () => {
+    if (unmounted) {
+      stopPolling()
+      return
+    }
     try {
       const res = await mlApi.trainStatus()
+      if (unmounted) return
       if (status.value) {
         status.value = { ...status.value, training: res.training }
       }
@@ -322,7 +339,10 @@ function stopPolling(): void {
 }
 
 onMounted(loadAll)
-onBeforeUnmount(stopPolling)
+onBeforeUnmount(() => {
+  unmounted = true
+  stopPolling()
+})
 </script>
 
 <template>
@@ -368,7 +388,7 @@ onBeforeUnmount(stopPolling)
           <p class="text-dim small">{{ status?.models.flow.architecture ?? 'GRU + HA 残差' }}</p>
           <div class="mcard-meta mono text-faint">
             <span>参数量：{{ status?.models.flow.parameters?.toLocaleString() ?? '—' }}</span>
-            <span>训练于：{{ status?.models.flow.trainedAt?.replace('T', ' ') ?? '—' }}</span>
+            <span>训练于：{{ formatTrainedTime(status?.models.flow.trainedAt) }}</span>
           </div>
         </div>
 
@@ -384,7 +404,7 @@ onBeforeUnmount(stopPolling)
           </p>
           <div class="mcard-meta mono text-faint">
             <span>参数量：{{ status?.models.accident.parameters?.toLocaleString() ?? '—' }}</span>
-            <span>训练于：{{ status?.models.accident.trainedAt?.replace('T', ' ') ?? '—' }}</span>
+            <span>训练于：{{ formatTrainedTime(status?.models.accident.trainedAt) }}</span>
           </div>
         </div>
       </div>
@@ -419,7 +439,7 @@ onBeforeUnmount(stopPolling)
             <section class="panel">
               <div class="panel-title">
                 <span>⇄ 路段未来车流饱和度预测（+15 / +30 / +60 分钟）</span>
-                <span class="text-faint small mono">{{ forecastData?.generatedAt?.slice(11, 16) }}</span>
+                <span class="text-faint small mono">{{ formatClock(forecastData?.generatedAt) }}</span>
               </div>
               <div class="table-wrap scroll-y">
                 <table class="table clickable">

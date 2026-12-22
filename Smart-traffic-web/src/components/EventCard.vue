@@ -12,6 +12,7 @@ import {
   EVENT_STATUS_LABEL,
   EVENT_TYPE_LABEL,
 } from '@/types/api'
+import { formatServerTime } from '@/utils/time'
 import type { TrafficEvent } from '@/types/api'
 
 withDefaults(
@@ -40,9 +41,7 @@ const STATUS_CLASS: Record<string, string> = {
 }
 
 function formatTime(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  return date.toLocaleString('zh-CN', { hour12: false })
+  return formatServerTime(iso)
 }
 </script>
 

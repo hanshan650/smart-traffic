@@ -45,8 +45,9 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
+from app.core.upload import save_uploaded_image
 from app.db import redis_client
-from app.models.schemas import EventStatus
+from app.models.schemas import EventLevel, EventStatus
 from app.services import citizen_report_service, demo_data_service, event_service
 from app.services.citizen_report_service import CitizenReportError
 
@@ -144,46 +145,46 @@ def _public_rank_item(snapshot: dict[str, Any]) -> dict[str, Any]:
 
 
 def _congestion_snapshots(limit: int = 50) -> list[dict[str, Any]]:
-    """取当前路况快照，按车辆数降序。无 Redis 时返回空列表。
-
-    通过 ``snapshot_index`` 名单逐条读取，而不是扫描 key 空间 ——
-    摄像头数量是有限的，即使名单里残留了已失效的条目，逐条 ``GET``
-    也只是一次往返的代价，且不会随 Redis 里无关 key 的增多而变慢。
-    """
+    """取当前路况快照，按车辆数降序，并顺带清理已过期成员。"""
     camera_ids = redis_client.smembers('snapshot_index')
     snapshots: list[dict[str, Any]] = []
+    stale_ids: list[str] = []
     for camera_id in camera_ids:
         payload = redis_client.get_json(redis_client.make_key('snapshot', camera_id))
         if isinstance(payload, dict):
             snapshots.append(payload)
+        else:
+            stale_ids.append(camera_id)
+    if stale_ids:
+        redis_client.srem_members('snapshot_index', stale_ids)
     snapshots.sort(key=lambda item: item.get('totalVehicles', 0), reverse=True)
     return snapshots[:limit]
 
 
-def _visible_events(limit: int) -> tuple[list[Any], bool]:
-    """取对外可见的事件，返回 ``(事件列表, 是否含演示数据)``。
-
-    **只有在真实事件一条都没有时，才用演示数据补位。**
-    判据集中在 :func:`demo_data_service.should_serve` 里
-    （配置开关 + events 集合是否为空），这里不再重复判断 ——
-    两处各写一遍规则，迟早会不一致。
-
-    第二个返回值会一路带到响应体的 ``demo`` 字段。这是必须的：
-    演示数据的坐标与描述都是编的，若不标出来，前端与用户都无法区分
-    它和真实路况 —— 而把编的位置当成真实路况发布，比“看不到效果”严重得多。
-    """
+def _visible_events(
+    limit: int,
+    level: EventLevel | None = None,
+) -> tuple[list[Any], bool]:
+    """取对外可见的事件，返回 ``(事件列表, 是否含演示数据)``。"""
     events: list[Any] = []
-    for status in (EventStatus.CONFIRMED, EventStatus.PENDING):
-        # list_events 返回 (总数, 列表) 元组，不是列表
-        _total, items = event_service.list_events(status=status, limit=limit)
-        events.extend(items)
+    try:
+        for status in (EventStatus.CONFIRMED, EventStatus.PENDING):
+            _total, items = event_service.list_events(
+                status=status, level=level, limit=limit
+            )
+            events.extend(items)
+    except RuntimeError:
+        events = []
 
     if events:
         return events, False
 
     serving, _reason = demo_data_service.should_serve()
     if serving:
-        return demo_data_service.demo_events(limit=limit), True
+        demo_items = demo_data_service.demo_events(limit=limit)
+        if level is not None:
+            demo_items = [item for item in demo_items if item.level == level]
+        return demo_items, True
 
     return [], False
 
@@ -198,17 +199,18 @@ def public_traffic(
     limit: int = Query(30, ge=1, le=200),
     level: str = Query('', description='按紧急级别过滤：info / warning / critical'),
 ) -> dict[str, Any]:
-    """公开的实时路况事件列表。
-
-    只返回已确认或待复核的**非误报**事件 —— 误报（``rejected``）
-    与已归档的不应出现在面向公众的信息流里。
-
-    真实数据为空时会用演示数据补位，此时响应里的 ``demo`` 为 true。
-    """
-    events, demo = _visible_events(limit)
-
+    """公开的实时路况事件列表。"""
+    level_enum: EventLevel | None = None
     if level:
-        events = [item for item in events if item.level.value == level]
+        try:
+            level_enum = EventLevel(level)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={'success': False, 'error': f'不支持的级别：{level}'},
+            ) from exc
+
+    events, demo = _visible_events(limit, level=level_enum)
 
     events.sort(key=lambda item: item.created_at, reverse=True)
     events = events[:limit]
@@ -227,9 +229,8 @@ def public_traffic(
 def public_rank(limit: int = Query(10, ge=1, le=50)) -> dict[str, Any]:
     """当前最拥堵的路段排行，用于出行建议页。"""
     items = [_public_rank_item(item) for item in _congestion_snapshots(limit)]
-    # 只保留有实际车辆的，避免把"刚重置还没数据"的点位也列进去
     items = [item for item in items if item['vehicleCount'] > 0]
-    return {'success': True, 'total': len(items), 'items': items[:limit]}
+    return {'success': True, 'total': len(items), 'items': items}
 
 
 @router.get('/overview', summary='路况概览')
@@ -286,7 +287,7 @@ def public_advice(limit: int = Query(5, ge=1, le=20)) -> dict[str, Any]:
     它是什么。
     """
     try:
-        snapshots = _congestion_snapshots(limit)
+        snapshots = _congestion_snapshots(100)
     except Exception:  # noqa: BLE001
         snapshots = []
 
@@ -297,8 +298,6 @@ def public_advice(limit: int = Query(5, ge=1, le=20)) -> dict[str, Any]:
             continue
         avoid.append({
             'roadName': item.get('roadName') or item.get('cameraName') or '未知路段',
-            # 同时给出 key 与中文标签：前端按 key 配色（稳定），
-            # 按标签做展示（可读）。只给其中一个都会让另一端去猜。
             'congestionLevel': level_value,
             'congestionLabel': CONGESTION_LABEL.get(level_value, level_value),
             'vehicleCount': item.get('totalVehicles', 0),
@@ -310,6 +309,8 @@ def public_advice(limit: int = Query(5, ge=1, le=20)) -> dict[str, Any]:
                 else '预计通行缓慢，请预留时间'
             ),
         })
+        if len(avoid) >= limit:
+            break
 
     return {
         'success': True,
@@ -341,37 +342,17 @@ async def create_report(
     location_text: str = Form(''),
     road_name: str = Form(''),
     contact: str = Form(''),
-    latitude: float | None = Form(None),
-    longitude: float | None = Form(None),
+    latitude: float | None = Form(None, ge=-90, le=90),
+    longitude: float | None = Form(None, ge=-180, le=180),
     image: UploadFile | None = File(None),
 ) -> dict[str, Any]:
-    """提交一条民众上报。
-
-    上报**不会直接生成告警** —— 它进入待复核队列，由警务端确认后
-    才转为正式事件。这样既鼓励参与，又不会让未核实的信息污染告警体系。
-
-    图片可选。若有图片会保存到上传目录并记录 URL；民众凭上报编号
-    可以查回自己上传的图片。
-    """
+    """提交一条民众上报。"""
+    target: Path | None = None
     image_url = ''
     if image is not None and image.filename:
-        suffix = Path(image.filename).suffix.lower()
-        if suffix not in ALLOWED_SUFFIXES:
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    'success': False,
-                    'error': f'不支持的图片格式：{suffix or "未知"}；'
-                             f'支持 {", ".join(sorted(ALLOWED_SUFFIXES))}',
-                },
-            )
-        settings.upload_path.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.utcnow().strftime('%Y%m%d%H%M%S%f')
-        target = settings.upload_path / f'citizen_{stamp}{suffix}'
-        target.write_bytes(await image.read())
+        target = await save_uploaded_image(image, prefix='citizen')
         image_url = '/static/uploads/' + target.name
 
-    # 频率限制的客户端标识：优先取代理头，兼容反向代理部署
     forwarded = request.headers.get('x-forwarded-for', '')
     client_ip = forwarded.split(',')[0].strip() if forwarded else (request.client.host if request.client else '')
     client_key = citizen_report_service.client_key_from(
@@ -392,7 +373,13 @@ async def create_report(
             client_key=client_key,
         )
     except CitizenReportError as exc:
+        if target is not None:
+            target.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail={'success': False, 'error': str(exc)})
+    except Exception:
+        if target is not None:
+            target.unlink(missing_ok=True)
+        raise
 
     # 提交后返回编号 —— 这是民众查询进度的唯一凭据，必须醒目标注
     return {

@@ -28,7 +28,7 @@ import { mapStyleFor, useAmap } from '@/composables/useAmap'
 import { useSystemStore } from '@/stores/system'
 import { useThemeStore } from '@/stores/theme'
 import { CITIZEN_CONGESTION_COLOR, CITIZEN_LEVEL_COLOR } from '@/types/citizen'
-import { formatDistance } from '@/utils/geo'
+import { formatDistance, haversineKm } from '@/utils/geo'
 import { hasPoint } from '@/utils/route'
 import {
   eventsAlongRoute,
@@ -456,7 +456,8 @@ function focusPlan(): void {
 }
 
 function draw(): void {
-  if (!amap.value || !AMap.value) return
+  const api = AMap.value
+  if (!amap.value || !api) return
   clearOverlays()
 
   const all: any[] = []
@@ -474,31 +475,52 @@ function draw(): void {
 
   byRoad.forEach((points) => {
     if (points.length < 2) return
-    const path = points.map((p) => [p.longitude as number, p.latitude as number])
-    const worst = points.reduce((acc, p) => {
-      const order = ['normal', 'light', 'moderate', 'heavy']
-      return order.indexOf(p.congestionLevel) > order.indexOf(acc) ? p.congestionLevel : acc
-    }, 'normal')
-    const color = CITIZEN_CONGESTION_COLOR[worst] ?? '#64748b'
-    all.push(
-      new AMap.value.Polyline({
-        path,
-        strokeColor: color,
-        strokeWeight: 5,
-        strokeOpacity: 0.5,
-        lineJoin: 'round',
-        zIndex: 100,
-        // 路段线不可点：它只是状态底色，点击交给上面的点标记
-        clickable: false,
-      }),
-    )
+    // 相邻点间距超过 30km 时拆断，避免同路名跨越百公里画假直连线
+    const segments: CongestionRankItem[][] = [[points[0]]]
+    for (let i = 1; i < points.length; i++) {
+      const prev = points[i - 1]
+      const curr = points[i]
+      const gapKm = haversineKm(
+        prev.latitude as number,
+        prev.longitude as number,
+        curr.latitude as number,
+        curr.longitude as number,
+      )
+      if (gapKm <= 30) {
+        segments[segments.length - 1].push(curr)
+      } else {
+        segments.push([curr])
+      }
+    }
+
+    const order = ['normal', 'light', 'moderate', 'heavy']
+    for (const seg of segments) {
+      if (seg.length < 2) continue
+      const path = seg.map((p) => [p.longitude as number, p.latitude as number])
+      const worst = seg.reduce((acc, p) => {
+        return order.indexOf(p.congestionLevel) > order.indexOf(acc) ? p.congestionLevel : acc
+      }, 'normal')
+      const color = CITIZEN_CONGESTION_COLOR[worst] ?? '#64748b'
+      all.push(
+        new api.Polyline({
+          path,
+          strokeColor: color,
+          strokeWeight: 5,
+          strokeOpacity: 0.5,
+          lineJoin: 'round',
+          zIndex: 100,
+          // 路段线不可点：它只是状态底色，点击交给上面的点标记
+          clickable: false,
+        }),
+      )
+    }
   })
 
   // ---- 2. 其他路段的拥堵点：小色点，不抢主体 ----
   props.rank.forEach((item) => {
     if (!isValidPoint(item.latitude, item.longitude)) return
     const color = CITIZEN_CONGESTION_COLOR[item.congestionLevel] ?? '#64748b'
-    const marker = new AMap.value.CircleMarker({
+    const marker = new api.CircleMarker({
       center: [item.longitude, item.latitude],
       radius: 9,
       strokeColor: color,
@@ -518,11 +540,11 @@ function draw(): void {
   const numbered = sheetEvents.value
   numbered.forEach((item, index) => {
     const color = CITIZEN_LEVEL_COLOR[item.event.level] ?? '#64748b'
-    const marker = new AMap.value.Marker({
+    const marker = new api.Marker({
       position: [item.event.longitude as number, item.event.latitude as number],
       content: pinHtml(index + 1, color, pin),
       // 宽居中；纵向让尖角底端落在真实坐标上
-      offset: new AMap.value.Pixel(-pin.size / 2, pin.offsetY),
+      offset: new api.Pixel(-pin.size / 2, pin.offsetY),
       zIndex: 150,
       cursor: 'pointer',
     })
@@ -537,7 +559,7 @@ function draw(): void {
     props.route.offRoute.forEach((item) => {
       if (!isValidPoint(item.event.latitude, item.event.longitude)) return
       const color = CITIZEN_LEVEL_COLOR[item.event.level] ?? '#64748b'
-      const marker = new AMap.value.CircleMarker({
+      const marker = new api.CircleMarker({
         center: [item.event.longitude as number, item.event.latitude as number],
         radius: 8,
         strokeColor: color,
@@ -560,7 +582,7 @@ function draw(): void {
     // 只在精度差到值得注意时才画 —— 精度 20 米时那个圈小得像杂质
     if (accuracy > 80) {
       all.push(
-        new AMap.value.Circle({
+        new api.Circle({
           center: [lng, lat],
           radius: Math.min(accuracy, 2000),
           strokeColor: '#1d4ed8',
@@ -575,10 +597,10 @@ function draw(): void {
     }
 
     all.push(
-      new AMap.value.Marker({
+      new api.Marker({
         position: [lng, lat],
         content: MY_POSITION_HTML,
-        offset: new AMap.value.Pixel(-14, -14),
+        offset: new api.Pixel(-14, -14),
         zIndex: 200,
         clickable: false,
       }),
@@ -690,8 +712,10 @@ function bindMapEvents(): void {
  * 以及把"3D 建不出来"回报给页面，让开关弹回去。
  */
 let planFocusTimer: number | undefined
+let unmounted = false
 
 async function applyViewMode(enabled: boolean): Promise<void> {
+  if (unmounted || !amap.value) return
   const pitch = enabled
     ? plan.value
       ? travelModeMeta(plan.value.mode).pitch
@@ -739,6 +763,7 @@ onMounted(async () => {
   if (!systemStore.config) {
     await systemStore.loadConfig()
   }
+  if (unmounted) return
 
   await create({
     container: containerId,
@@ -755,6 +780,7 @@ onMounted(async () => {
         : DEFAULT_3D_PITCH
       : 0,
   })
+  if (unmounted) return
 
   // 用户拖动地图就取消跟随
   bindMapEvents()
@@ -828,6 +854,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  unmounted = true
   if (resizeTimer !== undefined) window.clearTimeout(resizeTimer)
   if (planFocusTimer !== undefined) window.clearTimeout(planFocusTimer)
   window.removeEventListener('resize', onResize)

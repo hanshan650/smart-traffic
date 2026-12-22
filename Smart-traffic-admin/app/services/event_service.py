@@ -314,6 +314,8 @@ def event_from_congestion(
         snapshot_url=snapshot_url,
         vehicle_count=vehicle_count,
         congestion_level=congestion_level,
+        latitude=latitude,
+        longitude=longitude,
     )
 
 
@@ -356,6 +358,10 @@ def get_event(event_id: str) -> TrafficEvent | None:
     return _to_event(document) if document else None
 
 
+class EventConflictError(ValueError):
+    """事件状态不允许重复操作。"""
+
+
 def review_event(
     event_id: str,
     action: str,
@@ -366,6 +372,7 @@ def review_event(
 
     :param action: ``confirm``（确认并派警）或 ``reject``（误报）
     :return: 更新后的事件；事件不存在或 action 非法时返回 ``None``
+    :raises EventConflictError: 事件已被复核过
     """
     status_map = {
         'confirm': EventStatus.CONFIRMED,
@@ -395,14 +402,39 @@ def review_event(
     try:
         collection = mongo.get_db()['events']
         document = collection.find_one_and_update(
-            {'_id': oid},
+            {'_id': oid, 'status': EventStatus.PENDING.value},
             {'$set': updates},
             return_document=True,
         )
+        if document is None:
+            existing = collection.find_one({'_id': oid}, {'status': 1})
+            if existing is not None:
+                raise EventConflictError(f'该事件已处理（当前状态：{existing.get("status")}），不可重复复核')
+            return None
     except PyMongoError as exc:
         raise RuntimeError(f'更新事件失败：{exc}') from exc
 
-    return _to_event(document) if document else None
+    return _to_event(document)
+
+
+def event_stats() -> dict[str, Any]:
+    """按状态与等级聚合事件数量。"""
+    by_status: dict[str, int] = {}
+    by_level: dict[str, int] = {}
+    try:
+        collection = mongo.get_db()['events']
+        for row in collection.aggregate([{'$group': {'_id': '$status', 'count': {'$sum': 1}}}]):
+            by_status[str(row['_id'])] = int(row['count'])
+        for row in collection.aggregate([{'$group': {'_id': '$level', 'count': {'$sum': 1}}}]):
+            by_level[str(row['_id'])] = int(row['count'])
+    except PyMongoError:
+        pass
+    return {
+        'byStatus': by_status,
+        'byLevel': by_level,
+        'total': sum(by_status.values()),
+        'pending': by_status.get(EventStatus.PENDING.value, 0),
+    }
 
 
 def count_events(status: EventStatus | None = None) -> int:

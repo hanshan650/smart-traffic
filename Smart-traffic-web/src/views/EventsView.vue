@@ -10,6 +10,7 @@
 import { computed, onMounted, ref } from 'vue'
 
 import EventCard from '@/components/EventCard.vue'
+import { useToast } from '@/composables/useToast'
 import { useEventStore } from '@/stores/event'
 import type { EventLevel, EventStatus } from '@/types/api'
 
@@ -17,7 +18,7 @@ const eventStore = useEventStore()
 
 const statusFilter = ref<EventStatus | ''>('')
 const levelFilter = ref<EventLevel | ''>('')
-const toast = ref('')
+const { toast, showToast } = useToast(2500)
 
 const statusOptions: { value: EventStatus | ''; label: string }[] = [
   { value: '', label: '全部状态' },
@@ -46,10 +47,7 @@ async function reload(): Promise<void> {
 
 async function handleReview(id: string, action: 'confirm' | 'reject'): Promise<void> {
   const result = await eventStore.review(id, { action })
-  toast.value = result.message
-  setTimeout(() => {
-    toast.value = ''
-  }, 2500)
+  showToast(result.message)
 }
 
 onMounted(() => {

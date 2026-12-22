@@ -27,6 +27,8 @@
 /** 时区标记检测：末尾是 `Z` 或 `+HH:MM` / `-HH:MM` 就认为已带时区 */
 const HAS_TIMEZONE = /(?:Z|[+-]\d{2}:?\d{2})$/i
 
+const SPACE_DATETIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/
+
 /**
  * 解析服务端时间戳，返回本地 Date。
  *
@@ -38,10 +40,14 @@ export function parseServerTime(value?: string | null): Date | null {
   const text = String(value).trim()
   if (!text) return null
 
-  // 只对"日期 + 时间"形式补时区。纯日期（2026-09-23）本身不带时刻，
-  // 补了 Z 反而会把当天推到前一天（东八区的 00:00 减 8 小时）。
-  const normalized =
-    text.includes('T') && !HAS_TIMEZONE.test(text) ? `${text}Z` : text
+  // 兼容 `YYYY-MM-DD HH:mm:ss` 与 `YYYY-MM-DDTHH:mm:ss` 两种无时区 UTC 串
+  let normalized = text
+  if (SPACE_DATETIME.test(normalized)) {
+    normalized = normalized.replace(' ', 'T')
+  }
+  if (normalized.includes('T') && !HAS_TIMEZONE.test(normalized)) {
+    normalized = `${normalized}Z`
+  }
 
   const date = new Date(normalized)
   return Number.isNaN(date.getTime()) ? null : date

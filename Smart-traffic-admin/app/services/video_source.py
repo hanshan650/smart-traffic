@@ -44,6 +44,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -94,6 +95,7 @@ class CameraQueryResult:
     cameras: list[CameraInfo] = field(default_factory=list)
     total_available: int = 0
     total_all: int = 0
+    total_online: int = 0
 
 
 # ==========================================================================
@@ -101,50 +103,47 @@ class CameraQueryResult:
 # ==========================================================================
 
 _FFMPEG_CACHE: str | None = None
+_FFMPEG_LOCK = threading.Lock()
 
 
 def find_ffmpeg() -> str | None:
-    """定位 ffmpeg 可执行文件，结果进程内缓存。
-
-    查找顺序：``FFMPEG_PATH`` 配置 → 系统 PATH → 常见安装路径 →
-    项目及同级目录（**不递归扫描整个磁盘**，避免启动时长时间阻塞）。
-    """
+    """定位 ffmpeg 可执行文件，结果进程内缓存（仅查确定目录，不递归扫描）。"""
     global _FFMPEG_CACHE
-    if _FFMPEG_CACHE is not None:
-        return _FFMPEG_CACHE or None
+    with _FFMPEG_LOCK:
+        if _FFMPEG_CACHE is not None:
+            return _FFMPEG_CACHE or None
 
-    candidates: list[str] = []
+        candidates: list[str] = []
 
-    if settings.ffmpeg_path:
-        candidates.append(settings.ffmpeg_path)
+        if settings.ffmpeg_path:
+            candidates.append(settings.ffmpeg_path)
 
-    on_path = shutil.which('ffmpeg')
-    if on_path:
-        candidates.append(on_path)
+        on_path = shutil.which('ffmpeg')
+        if on_path:
+            candidates.append(on_path)
 
-    candidates.extend([
-        os.path.expandvars(r'%ProgramFiles%\ffmpeg\bin\ffmpeg.exe'),
-        os.path.expandvars(r'%USERPROFILE%\ffmpeg\bin\ffmpeg.exe'),
-        r'C:\ffmpeg\bin\ffmpeg.exe',
-        r'D:\ffmpeg\bin\ffmpeg.exe',
-    ])
+        candidates.extend([
+            os.path.expandvars(r'%ProgramFiles%\ffmpeg\bin\ffmpeg.exe'),
+            os.path.expandvars(r'%USERPROFILE%\ffmpeg\bin\ffmpeg.exe'),
+            r'C:\ffmpeg\bin\ffmpeg.exe',
+            r'D:\ffmpeg\bin\ffmpeg.exe',
+        ])
 
-    # 仅扫描项目目录及其父目录
-    from app.core.config import BASE_DIR
-    for root in (BASE_DIR, BASE_DIR.parent):
-        for pattern in ('ffmpeg*/**/ffmpeg.exe', '**/ffmpeg.exe'):
-            try:
-                candidates.extend(glob.glob(str(root / pattern), recursive=True))
-            except OSError:
-                pass
+        from app.core.config import BASE_DIR
+        for root in (BASE_DIR, BASE_DIR.parent):
+            candidates.extend([
+                str(root / 'ffmpeg.exe'),
+                str(root / 'bin' / 'ffmpeg.exe'),
+                str(root / 'ffmpeg' / 'bin' / 'ffmpeg.exe'),
+            ])
 
-    for candidate in candidates:
-        if candidate and os.path.isfile(candidate):
-            _FFMPEG_CACHE = candidate
-            return candidate
+        for candidate in candidates:
+            if candidate and os.path.isfile(candidate):
+                _FFMPEG_CACHE = candidate
+                return candidate
 
-    _FFMPEG_CACHE = ''
-    return None
+        _FFMPEG_CACHE = ''
+        return None
 
 
 def _is_valid_image(path: str) -> bool:
@@ -154,16 +153,25 @@ def _is_valid_image(path: str) -> bool:
         return False
 
 
-def _grab_frame_ffmpeg(ffmpeg: str, stream_url: str, output_path: str) -> bool:
+def _grab_frame_ffmpeg(
+    ffmpeg: str,
+    stream_url: str,
+    output_path: str,
+    headers: dict[str, str] | None = None,
+) -> bool:
     """用 ffmpeg 从直播流抓取一帧。
 
-    ``-rw_timeout`` 是 **输入协议选项**，必须位于 ``-i`` 之前，
-    否则会被 ffmpeg 当作输出选项而静默失效。
+    ``-headers`` 与 ``-rw_timeout`` 均是**输入协议选项**，必须位于 ``-i`` 之前。
     """
     timeout_sec = settings.frame_capture_timeout
-    cmd = [
-        ffmpeg, '-y',
-        '-rw_timeout', str(timeout_sec * 1_000_000),   # 微秒
+    is_http = stream_url.lower().startswith(('http://', 'https://'))
+    cmd: list[str] = [ffmpeg, '-y']
+    if is_http and headers:
+        header_arg = ''.join(f'{key}: {value}\r\n' for key, value in headers.items())
+        cmd += ['-headers', header_arg]
+    if is_http:
+        cmd += ['-rw_timeout', str(timeout_sec * 1_000_000)]   # 微秒
+    cmd += [
         '-probesize', '2000000',
         '-analyzeduration', '2000000',
         '-i', stream_url,
@@ -307,13 +315,12 @@ def _resolve_media_playlist(
     if '#EXT-X-STREAM-INF' in text:
         variants = _iter_variants(text, stream_url)
         # 先比像素数，相同则比带宽
-        ordered = sorted(variants, key=lambda item: (item[1], item[2]), reverse=True)
-        # 末位的低码率变体作为兜底（可能仅有它是可用的）
-        candidates = [item[0] for item in ordered] + [
-            uri for uri in _playlist_uris(text, stream_url) if uri.endswith(_HLS_PLAYLIST_SUFFIX)
-        ]
+        ordered = list(dict.fromkeys(
+            [item[0] for item in sorted(variants, key=lambda item: (item[1], item[2]), reverse=True)]
+            + [uri for uri in _playlist_uris(text, stream_url) if uri.endswith(_HLS_PLAYLIST_SUFFIX)]
+        ))
 
-        for candidate in candidates:
+        for candidate in ordered:
             child_text = _fetch_text(candidate, headers)
             if not child_text:
                 continue
@@ -402,21 +409,31 @@ def grab_frames_from_hls(
     if not segments:
         return []
 
-    paths: list[str] = []
+    segment_batches: list[list[str]] = []
+    collected = 0
+    offset = 0
     segment_path = os.path.join(output_dir, '_segment.ts')
 
-    # 从倒数第二个分片开始：末尾分片在直播中常常仍在写入
+    # 从倒数第二个分片向前取够 count 帧，再按时间升序拼接各分片帧序列，
+    # 同时用递增 offset 避免多段解码互相覆盖 h_0000.jpg。
     for segment in reversed(segments[:-1] or segments):
-        if len(paths) >= count:
+        if collected >= count:
             break
         if not _download(segment, headers or {}, segment_path):
             continue
-        paths.extend(_decode_segment(segment_path, output_dir, count - len(paths)))
+        batch = _decode_segment(segment_path, output_dir, count - collected, offset=offset)
         try:
             os.remove(segment_path)
         except OSError:
             pass
+        if batch:
+            segment_batches.append(batch)
+            collected += len(batch)
+            offset += len(batch)
 
+    paths: list[str] = []
+    for batch in reversed(segment_batches):
+        paths.extend(batch)
     return paths
 
 
@@ -477,14 +494,16 @@ def _extract_with_ffmpeg(
     timeout_sec = settings.frame_capture_timeout
 
     cmd: list[str] = [ffmpeg, '-y']
+    is_http = stream_url.lower().startswith(('http://', 'https://'))
 
-    # 上游 m3u8 / ts 分片校验 Referer，必须由 ffmpeg 代为携带
-    if headers:
+    # 上游 m3u8 / ts 分片校验 Referer，必须由 ffmpeg 代为携带；本地文件不加 HTTP 协议参数
+    if is_http and headers:
         header_arg = ''.join(f'{key}: {value}\r\n' for key, value in headers.items())
         cmd += ['-headers', header_arg]
+    if is_http:
+        cmd += ['-rw_timeout', str(timeout_sec * 1_000_000)]   # 输入协议超时（微秒）
 
     cmd += [
-        '-rw_timeout', str(timeout_sec * 1_000_000),   # 输入协议超时（微秒）
         '-probesize', '2000000',
         '-analyzeduration', '2000000',
         '-i', stream_url,
@@ -546,6 +565,18 @@ def probe_frame_rate(
     except ImportError:
         return None
 
+    # 本地视频文件直接用 OpenCV 读容器帧率，无需走 HLS 播放列表请求
+    if os.path.isfile(stream_url):
+        capture = cv2.VideoCapture(stream_url)
+        try:
+            if capture.isOpened():
+                fps = float(capture.get(cv2.CAP_PROP_FPS))
+                if 1.0 <= fps <= 120.0:
+                    return fps
+        finally:
+            capture.release()
+        return None
+
     resolved = _resolve_media_playlist(stream_url, headers or {})
     if resolved is None:
         return None
@@ -603,19 +634,18 @@ def grab_frame(
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
 
     ffmpeg = find_ffmpeg()
-    if ffmpeg and _grab_frame_ffmpeg(ffmpeg, stream_url, output_path):
+    if ffmpeg and _grab_frame_ffmpeg(ffmpeg, stream_url, output_path, headers=headers):
         return output_path
 
     if _grab_frame_cv2(stream_url, output_path):
         return output_path
 
-    # 兜底：上游校验 Referer 时直连必然被拒，改从媒体分片离线取帧
-    work_dir = os.path.join(os.path.dirname(output_path), '_hls_frames')
-    frames = grab_frames_from_hls(stream_url, headers, 1, work_dir)
-    if frames:
-        shutil.move(frames[0], output_path)
-        shutil.rmtree(work_dir, ignore_errors=True)
-        return output_path
+    # 兜底：使用隔离临时目录，防止并发抓帧互相覆盖或提前清理
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(output_path), prefix='_hls_') as work_dir:
+        frames = grab_frames_from_hls(stream_url, headers, 1, work_dir)
+        if frames:
+            shutil.move(frames[0], output_path)
+            return output_path
 
     raise VideoSourceError(
         '直播流抽帧失败',
@@ -811,10 +841,13 @@ class HenanVideoProvider(VideoSourceProvider):
                 # 个别脏数据不应导致整批失败
                 continue
 
+        total_online = sum(1 for item in raw_cameras if int(item.get('online') or 0) == 1)
+
         return CameraQueryResult(
             cameras=cameras,
             total_available=len(available),
             total_all=len(raw_cameras),
+            total_online=total_online,
         )
 
     # ---------------------------------------------------------- 直播流地址
@@ -976,6 +1009,7 @@ class OfflineVideoProvider(VideoSourceProvider):
     def __init__(self, options: dict[str, Any] | None = None) -> None:
         super().__init__(options)
         self._index_cache: dict[str, dict[str, Any]] | None = None
+        self._index_mtime: float | None = None
 
     # ---------------------------------------------------------------- 内部
     @property
@@ -1003,12 +1037,17 @@ class OfflineVideoProvider(VideoSourceProvider):
 
     def _index(self) -> dict[str, dict[str, Any]]:
         """读取 index.json，按摄像头编号索引；缺失或损坏时返回空表。"""
-        if self._index_cache is not None:
+        manifest = self.video_dir / 'index.json'
+        try:
+            mtime = manifest.stat().st_mtime if manifest.is_file() else None
+        except OSError:
+            mtime = None
+
+        if self._index_cache is not None and mtime == self._index_mtime:
             return self._index_cache
 
         mapping: dict[str, dict[str, Any]] = {}
-        manifest = self.video_dir / 'index.json'
-        if manifest.is_file():
+        if mtime is not None:
             try:
                 raw = json.loads(manifest.read_text(encoding='utf-8'))
                 items = raw.get('cameras', []) if isinstance(raw, dict) else raw
@@ -1023,6 +1062,7 @@ class OfflineVideoProvider(VideoSourceProvider):
                 mapping = {}
 
         self._index_cache = mapping
+        self._index_mtime = mtime
         return mapping
 
     def _resolve_file(self, camera_num: str) -> Path:
@@ -1091,6 +1131,7 @@ class OfflineVideoProvider(VideoSourceProvider):
             cameras=online[: max(1, count)],
             total_available=len(online),
             total_all=len(files),
+            total_online=len(online),
         )
 
     def get_stream_url(self, camera_num: str) -> str:
@@ -1159,6 +1200,36 @@ _PROVIDER_OPTIONS: dict[str, dict[str, Any]] = {
 }
 
 _INSTANCES: dict[str, VideoSourceProvider] = {}
+_PROVIDER_LOCK = threading.Lock()
+
+
+def _build_options(key: str) -> dict[str, Any]:
+    if key == HenanVideoProvider.key:
+        return {
+            'api_base': settings.hngs_api_base,
+            'referer': settings.hngs_referer,
+            'user_agent': settings.hngs_user_agent,
+            'timeout': settings.hngs_request_timeout,
+            'default_camera': settings.hngs_default_camera,
+            'video_type': settings.hngs_video_type,
+            'video_rate': settings.hngs_video_rate,
+            'viewport_ne': settings.hngs_viewport_ne,
+            'viewport_sw': settings.hngs_viewport_sw,
+            'viewport_zoom': settings.hngs_viewport_zoom,
+        }
+    if key == OfflineVideoProvider.key:
+        return {
+            'video_dir': settings.offline_video_path,
+            'extensions': settings.offline_video_ext_list,
+            'random_seek': settings.offline_random_seek,
+        }
+    return _PROVIDER_OPTIONS.get(key, {})
+
+
+def reset_providers() -> None:
+    """运行期热改配置后重置 Provider 实例缓存。"""
+    with _PROVIDER_LOCK:
+        _INSTANCES.clear()
 
 
 def get_provider(key: str | None = None) -> VideoSourceProvider:
@@ -1171,10 +1242,10 @@ def get_provider(key: str | None = None) -> VideoSourceProvider:
             hint='可用视频源：' + '、'.join(sorted(_PROVIDER_REGISTRY)),
         )
 
-    if resolved not in _INSTANCES:
-        _INSTANCES[resolved] = _PROVIDER_REGISTRY[resolved](_PROVIDER_OPTIONS.get(resolved, {}))
-
-    return _INSTANCES[resolved]
+    with _PROVIDER_LOCK:
+        if resolved not in _INSTANCES:
+            _INSTANCES[resolved] = _PROVIDER_REGISTRY[resolved](_build_options(resolved))
+        return _INSTANCES[resolved]
 
 
 def list_sources() -> list[VideoSourceInfo]:

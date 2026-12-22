@@ -16,7 +16,9 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { officerApi } from '@/api'
 import { describeError } from '@/api/client'
+import { useNotice } from '@/composables/useToast'
 import { on as onRealtime } from '@/composables/useWebSocket'
+import { parseServerTime } from '@/utils/time'
 import {
   OFFICER_SKILL_LABEL,
   OFFICER_STATUS_COLOR,
@@ -45,8 +47,7 @@ const stats = ref<OfficerStats | null>(null)
 const loading = ref(false)
 const busy = ref(false)
 const locating = ref('')
-const message = ref('')
-const messageTone = ref<'ok' | 'warn' | 'danger'>('ok')
+const { message, tone: messageTone, notify } = useNotice(4000)
 let offOfficerLocation: (() => void) | undefined
 
 // 筛选
@@ -84,14 +85,6 @@ const summaryCards = computed(() => {
   ]
 })
 
-function notify(text: string, tone: 'ok' | 'warn' | 'danger' = 'ok'): void {
-  message.value = text
-  messageTone.value = tone
-  window.setTimeout(() => {
-    if (message.value === text) message.value = ''
-  }, 4000)
-}
-
 async function load(): Promise<void> {
   loading.value = true
   try {
@@ -110,12 +103,12 @@ async function load(): Promise<void> {
 
 function lastSeenText(value?: string | null): string {
   if (!value) return '未上报'
-  const timestamp = new Date(value).getTime()
-  if (!Number.isFinite(timestamp)) return '时间未知'
-  const seconds = Math.max(0, Math.round((Date.now() - timestamp) / 1000))
+  const parsed = parseServerTime(value)
+  if (!parsed) return '时间未知'
+  const seconds = Math.max(0, Math.round((Date.now() - parsed.getTime()) / 1000))
   if (seconds < 60) return '刚刚'
   if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`
-  return new Date(timestamp).toLocaleTimeString('zh-CN', {
+  return parsed.toLocaleTimeString('zh-CN', {
     hour: '2-digit',
     minute: '2-digit',
   })
@@ -221,10 +214,10 @@ async function submit(): Promise<void> {
     if (editing.value) {
       // 警号是主键，不参与更新
       const { officerId, ...payload } = form.value
-      await officerApi.update(officerId, payload as unknown as Record<string, unknown>)
+      await officerApi.update(officerId, payload)
       notify(`已更新 ${form.value.name || officerId}`, 'ok')
     } else {
-      await officerApi.create(form.value as unknown as Record<string, unknown>)
+      await officerApi.create(form.value)
       notify(`已新增 ${form.value.name || form.value.officerId}`, 'ok')
     }
     showForm.value = false

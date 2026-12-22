@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import re
 
+from app.core.config import settings
 from app.services.auth_service import CurrentUser, Role
 
 READ_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS'})
@@ -52,12 +53,16 @@ PUBLIC_PREFIXES: tuple[str, ...] = (
     # 前端运行时配置（高德 JS Key、阈值、地图中心）—— 民众端地图要用。
     # 注意这里的 Key 本身就是下发到浏览器的，不属敏感信息
     '/api/v1/config',
-    # 演示数据接口。仅用于"未接入真实数据源时展示行进视角"，
-    # 生产应设 CITIZEN_DEMO_ENABLED=false
-    '/api/v1/demo',
+    # 演示数据只读查询与预览公开，写入/清理（/seed、/clear）仅调试模式放开，生产需管理员
+    '/api/v1/demo/status',
+    '/api/v1/demo/preview',
     # 静态资源。见文件头"已知缺口"
     '/static',
-    # 接口文档。生产应关闭 DEBUG 后一并关掉
+)
+
+DEBUG_PUBLIC_PREFIXES: tuple[str, ...] = (
+    '/api/v1/demo/seed',
+    '/api/v1/demo/clear',
     '/docs',
     '/redoc',
     '/openapi.json',
@@ -132,10 +137,20 @@ class PermissionError_(Exception):
         self.status_code = status_code
 
 
+def _match_prefix(path: str, prefix: str) -> bool:
+    """路径段边界前缀匹配，避免 `/api/v1/health` 误匹配 `/api/v1/health-admin`。"""
+    clean = prefix.rstrip('/')
+    return path == clean or path.startswith(clean + '/')
+
+
 def is_public(path: str) -> bool:
     if path in PUBLIC_EXACT:
         return True
-    return any(path.startswith(prefix) for prefix in PUBLIC_PREFIXES)
+    if any(_match_prefix(path, prefix) for prefix in PUBLIC_PREFIXES):
+        return True
+    if settings.debug and any(_match_prefix(path, prefix) for prefix in DEBUG_PUBLIC_PREFIXES):
+        return True
+    return False
 
 
 def _writers_for(path: str) -> frozenset | None:
@@ -149,11 +164,14 @@ def check(user: CurrentUser, method: str, path: str) -> None:
     """不通过就抛 `PermissionError_`。调用方（中间件）转成 403"""
     role = user.role
 
-    # 审计员是窄角色，单独一条路径判断，不参与下面的通用规则 ——
-    # 否则"只读即可"的通用规则会顺手把大屏、地图都放给它
+    # 审计员是窄角色，只允许访问审计接口及自身账号只读/自助接口
     if role == Role.AUDITOR.value:
-        if any(path.startswith(prefix) for prefix in AUDITOR_ALLOWED_PREFIXES):
-            return
+        if any(_match_prefix(path, prefix) for prefix in AUDITOR_ALLOWED_PREFIXES):
+            if method in READ_METHODS or path in (
+                '/api/v1/auth/logout',
+                '/api/v1/auth/password',
+            ):
+                return
         raise PermissionError_(
             '审计角色只能查阅审计记录。需要查看业务页面请让管理员调整角色'
         )

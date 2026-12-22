@@ -47,7 +47,19 @@ from app.services import dispatch_service, incident_reporter, officer_service
 
 
 class IncidentError(RuntimeError):
-    """警情操作的业务异常（供 API 层转成 4xx）。"""
+    """警情操作的业务异常（供 API 层转成 4xx/5xx）。"""
+
+
+class IncidentUnavailableError(IncidentError):
+    """数据库不可用（供 API 层映射为 503）。"""
+
+
+class IncidentNotFoundError(IncidentError):
+    """警情不存在（供 API 层映射为 404）。"""
+
+
+class IncidentConflictError(IncidentError):
+    """业务状态冲突（供 API 层映射为 409）。"""
 
 
 # 允许的状态流转：当前状态 → 可执行的动作 → 目标状态
@@ -81,7 +93,7 @@ def _collection():
     try:
         return mongo.get_db()['incidents']
     except PyMongoError as exc:
-        raise IncidentError(f'数据库不可用：{exc}') from exc
+        raise IncidentUnavailableError(f'数据库不可用：{exc}') from exc
 
 
 def _to_incident(document: dict[str, Any]) -> Incident:
@@ -92,12 +104,10 @@ def _to_incident(document: dict[str, Any]) -> Incident:
 
 
 def _next_incident_no() -> str:
-    """生成面向人工的警情编号：JQ + 日期 + 4 位序号。"""
-    try:
-        count = _collection().count_documents({})
-    except PyMongoError:
-        count = 0
-    return f"JQ{datetime.utcnow().strftime('%Y%m%d')}{count + 1:04d}"
+    """生成面向人工的警情编号：JQ + 日期 + 原子递增序号。"""
+    today = datetime.utcnow().strftime('%Y%m%d')
+    seq = mongo.next_sequence(f'incident_{today}', fallback=1)
+    return f'JQ{today}{seq:04d}'
 
 
 def _entry(action: str, note: str = '') -> TimelineEntry:
@@ -195,13 +205,13 @@ def report_incident(incident_id: str, reporter_key: str = '') -> Incident:
     """向外部平台上报警情（失败只标记状态，不抛异常）。"""
     incident = get_incident(incident_id)
     if incident is None:
-        raise IncidentError(f'警情不存在：{incident_id}')
+        raise IncidentNotFoundError(f'警情不存在：{incident_id}')
 
     reporter = incident_reporter.get_reporter(reporter_key)
     result = reporter.send(incident)
 
     report_status = ReportStatus.ACKED if result.ok else ReportStatus.FAILED
-    changes = {
+    changes: dict[str, Any] = {
         'reporter': reporter.key,
         'report_status': report_status.value,
         'external_id': result.external_id,
@@ -209,10 +219,11 @@ def report_incident(incident_id: str, reporter_key: str = '') -> Incident:
         'reported_at': datetime.utcnow(),
         'updated_at': datetime.utcnow(),
     }
-    # 上报失败时警情状态标记为 FAILED，但**仍可派警** —— 外部不可用
-    # 不应阻断内部出警，值班员可自行决定补报或走线下渠道
+    # 上报失败时标记为 FAILED；重试成功则从 FAILED 恢复为 REPORTED
     if not result.ok:
         changes['status'] = IncidentStatus.FAILED.value
+    elif incident.status is IncidentStatus.FAILED:
+        changes['status'] = IncidentStatus.REPORTED.value
 
     try:
         document = _collection().find_one_and_update(
@@ -221,7 +232,7 @@ def report_incident(incident_id: str, reporter_key: str = '') -> Incident:
             return_document=ReturnDocument.AFTER,
         )
     except PyMongoError as exc:
-        raise IncidentError(f'更新上报状态失败：{exc}') from exc
+        raise IncidentUnavailableError(f'更新上报状态失败：{exc}') from exc
 
     refreshed = _append_timeline(
         incident_id,
@@ -235,13 +246,18 @@ def report_incident(incident_id: str, reporter_key: str = '') -> Incident:
 
 def retry_report(incident_id: str) -> Incident:
     """重试上报，累加重试计数。"""
+    if not ObjectId.is_valid(incident_id):
+        raise IncidentNotFoundError(f'警情不存在：{incident_id}')
     try:
-        _collection().update_one(
+        result = _collection().update_one(
             {'_id': ObjectId(incident_id)},
             {'$inc': {'retries': 1}, '$set': {'updated_at': datetime.utcnow()}},
         )
     except PyMongoError as exc:
-        raise IncidentError(f'更新重试次数失败：{exc}') from exc
+        raise IncidentUnavailableError(f'更新重试次数失败：{exc}') from exc
+
+    if result.matched_count == 0:
+        raise IncidentNotFoundError(f'警情不存在：{incident_id}')
 
     _append_timeline(incident_id, _entry('retry', '人工触发上报重试'))
     return report_incident(incident_id)
@@ -288,9 +304,13 @@ def list_incidents(
 
 def stats() -> IncidentStats:
     try:
-        documents = list(_collection().find({}, {'status': 1, 'type': 1, 'assigned_at': 1}))
+        documents = list(
+            _collection().find(
+                {}, {'status': 1, 'type': 1, 'assigned_at': 1, 'assigned_officer_id': 1}
+            )
+        )
     except PyMongoError as exc:
-        raise IncidentError(f'统计警情失败：{exc}') from exc
+        raise IncidentUnavailableError(f'统计警情失败：{exc}') from exc
 
     by_status: dict[str, int] = {}
     by_type: dict[str, int] = {}
@@ -324,24 +344,26 @@ def dispatch_incident(incident_id: str, request: DispatchRequest) -> Incident:
     """智能派警。会把候选评分明细与选中结果一并落库。"""
     incident = get_incident(incident_id)
     if incident is None:
-        raise IncidentError(f'警情不存在：{incident_id}')
+        raise IncidentNotFoundError(f'警情不存在：{incident_id}')
 
     if incident.status is IncidentStatus.CLOSED:
-        raise IncidentError('警情已办结，不能再次派警')
+        raise IncidentConflictError('警情已办结，不能再次派警')
 
     plan = dispatch_service.plan_dispatch(incident, request)
     if plan.selected is None:
-        # 无可用警力是业务状态而非错误，把候选与原因回写供人工处理
-        _collection().update_one(
-            {'_id': ObjectId(incident_id)},
-            {'$set': {
-                'candidates': [item.model_dump(by_alias=False) for item in plan.candidates],
-                'strategy': plan.strategy,
-                'updated_at': datetime.utcnow(),
-            }},
-        )
+        try:
+            _collection().update_one(
+                {'_id': ObjectId(incident_id)},
+                {'$set': {
+                    'candidates': [item.model_dump(by_alias=False) for item in plan.candidates],
+                    'strategy': plan.strategy,
+                    'updated_at': datetime.utcnow(),
+                }},
+            )
+        except PyMongoError:
+            pass
         _append_timeline(incident_id, _entry('dispatch_failed', plan.reason))
-        raise IncidentError(plan.reason or '没有可派警力')
+        raise IncidentConflictError(plan.reason or '没有可派警力')
 
     picked = plan.selected
     now = datetime.utcnow()
@@ -361,12 +383,19 @@ def dispatch_incident(incident_id: str, request: DispatchRequest) -> Incident:
 
     try:
         document = _collection().find_one_and_update(
-            {'_id': ObjectId(incident_id)},
+            {
+                '_id': ObjectId(incident_id),
+                'status': {'$ne': IncidentStatus.CLOSED.value},
+                'assigned_officer_id': previous_officer,
+            },
             {'$set': changes},
             return_document=ReturnDocument.AFTER,
         )
     except PyMongoError as exc:
-        raise IncidentError(f'派警失败：{exc}') from exc
+        raise IncidentUnavailableError(f'派警失败：{exc}') from exc
+
+    if document is None:
+        raise IncidentConflictError('警情状态已发生变化，请刷新后重试派警')
 
     # 改派时回退原警员负载，避免重复计数
     if previous_officer and previous_officer != picked.officer_id:
@@ -387,12 +416,12 @@ def update_status(incident_id: str, action: str, note: str = '') -> Incident:
     """推进处置状态。``action`` ∈ {accept, arrive, close}。"""
     incident = get_incident(incident_id)
     if incident is None:
-        raise IncidentError(f'警情不存在：{incident_id}')
+        raise IncidentNotFoundError(f'警情不存在：{incident_id}')
 
     allowed = _TRANSITIONS.get(incident.status.value, {})
     if action not in allowed:
         current = incident.status.value
-        raise IncidentError(
+        raise IncidentConflictError(
             f'当前状态「{current}」不支持动作「{action}」，'
             f'可选：{", ".join(allowed) or "无"}'
         )
@@ -412,12 +441,15 @@ def update_status(incident_id: str, action: str, note: str = '') -> Incident:
 
     try:
         document = _collection().find_one_and_update(
-            {'_id': ObjectId(incident_id)},
+            {'_id': ObjectId(incident_id), 'status': incident.status.value},
             {'$set': changes},
             return_document=ReturnDocument.AFTER,
         )
     except PyMongoError as exc:
-        raise IncidentError(f'更新警情状态失败：{exc}') from exc
+        raise IncidentUnavailableError(f'更新警情状态失败：{exc}') from exc
+
+    if document is None:
+        raise IncidentConflictError('警情状态已变更，请刷新后重试')
 
     # 办结时释放警员负载并累加处理量
     if target is IncidentStatus.CLOSED and incident.assigned_officer_id:

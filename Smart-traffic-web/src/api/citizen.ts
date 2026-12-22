@@ -108,7 +108,9 @@ export const citizenReportApi = {
   /** 凭编号查询进度 */
   track: (reportNo: string) =>
     http
-      .get<{ success: boolean; report: CitizenReport }>(`/public/reports/${reportNo}`)
+      .get<{ success: boolean; report: CitizenReport }>(
+        `/public/reports/${encodeURIComponent(reportNo)}`,
+      )
       .then((r) => r.data),
 }
 
@@ -137,7 +139,9 @@ export const reviewApi = {
 
   detail: (reportNo: string) =>
     http
-      .get<InternalCitizenReport & { success: boolean }>(`/reports/${reportNo}`)
+      .get<InternalCitizenReport & { success: boolean }>(
+        `/reports/${encodeURIComponent(reportNo)}`,
+      )
       .then((r) => r.data),
 
   /** 复核：approve 会转为正式事件 */
@@ -146,7 +150,9 @@ export const reviewApi = {
     payload: { action: string; reviewer: string; note?: string; level?: string },
   ) =>
     http
-      .post<InternalCitizenReport>(`/reports/${reportNo}/review`, payload, { timeout: 60000 })
+      .post<InternalCitizenReport>(`/reports/${encodeURIComponent(reportNo)}/review`, payload, {
+        timeout: 60000,
+      })
       .then((r) => r.data),
 
   /**
@@ -159,6 +165,6 @@ export const reviewApi = {
    */
   archive: (reportNo: string, payload: { reason?: string } = {}) =>
     http
-      .post<InternalCitizenReport>(`/reports/${reportNo}/archive`, payload)
+      .post<InternalCitizenReport>(`/reports/${encodeURIComponent(reportNo)}/archive`, payload)
       .then((r) => r.data),
 }

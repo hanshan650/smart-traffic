@@ -23,6 +23,7 @@ import { computed, onMounted, ref } from 'vue'
 
 import { reviewApi } from '@/api/citizen'
 import { describeError } from '@/api/client'
+import { useNotice } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import { relativeTime } from '@/utils/time'
 import type { InternalCitizenReport } from '@/types/citizen'
@@ -43,8 +44,7 @@ const filterStatus = ref('pending')
 const current = ref<InternalCitizenReport | null>(null)
 const loading = ref(false)
 const busy = ref(false)
-const message = ref('')
-const tone = ref<'ok' | 'warn' | 'danger'>('ok')
+const { message, tone, notify } = useNotice(4200)
 
 // 复核表单
 const reviewer = ref('')
@@ -69,14 +69,6 @@ const summaryCards = computed(() => [
   // 总数包含归档，不给它一张卡片的话四张卡加起来对不上总数，看着像少了数据
   { label: '已归档', value: stats.value?.byStatus?.archived ?? 0, color: 'var(--text-faint)' },
 ])
-
-function notify(text: string, next: 'ok' | 'warn' | 'danger' = 'ok'): void {
-  message.value = text
-  tone.value = next
-  window.setTimeout(() => {
-    if (message.value === text) message.value = ''
-  }, 4200)
-}
 
 async function load(): Promise<void> {
   loading.value = true

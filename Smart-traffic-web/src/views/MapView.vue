@@ -29,6 +29,7 @@ import {
 } from '@/types/api'
 import { formatDistance, haversineKm } from '@/utils/geo'
 import { formatDuration } from '@/utils/routePlan'
+import { parseServerTime } from '@/utils/time'
 import type { Officer, OfficerUpdateEvent, RoadNetwork, TrafficEvent } from '@/types/api'
 import type { RoutePlan } from '@/utils/routePlan'
 
@@ -110,7 +111,7 @@ const can3D = webglAvailable()
 const viewNote = ref('')
 let viewNoteTimer: number | undefined
 
-const { search: searchRoute, error: routeError } = useRoutePlan(amap)
+const { search: searchRoute, error: routeError } = useRoutePlan(AMap)
 
 const navEvent = ref<TrafficEvent | null>(null)
 const navOfficerId = ref('')
@@ -160,11 +161,12 @@ function clear(overlays: any[]): void {
 
 function drawRoads(): void {
   clear(roadOverlays)
-  if (!amap.value || !network.value || !showRoads.value) return
+  const api = AMap.value
+  if (!amap.value || !api || !network.value || !showRoads.value) return
 
   network.value.roads.forEach((road) => {
     const color = CONGESTION_COLOR[road.congestionLevel]
-    const line = new AMap.value.Polyline({
+    const line = new api.Polyline({
       path: road.polyline,
       strokeColor: color,
       strokeWeight: 7,
@@ -194,12 +196,13 @@ function drawRoads(): void {
 
 function drawCameras(): void {
   clear(cameraMarkers)
-  if (!amap.value || !showCameras.value) return
+  const api = AMap.value
+  if (!amap.value || !api || !showCameras.value) return
 
   videoStore.cameras.forEach((cam) => {
     if (!cam.longitude || !cam.latitude) return
 
-    const marker = new AMap.value.CircleMarker({
+    const marker = new api.CircleMarker({
       center: [cam.longitude, cam.latitude],
       radius: 5,
       strokeColor: '#22d3ee',
@@ -229,7 +232,8 @@ function drawCameras(): void {
 
 function drawEvents(): void {
   clear(eventMarkers)
-  if (!amap.value || !showEvents.value) return
+  const api = AMap.value
+  if (!amap.value || !api || !showEvents.value) return
 
   // 优先用事件**自带的坐标**；没有时才回退到按摄像头反查。
   //
@@ -257,7 +261,7 @@ function drawEvents(): void {
       if (!center) return
       const point = center
 
-      const marker = new AMap.value.CircleMarker({
+      const marker = new api.CircleMarker({
         center: point,
         radius: 9,
         strokeColor: '#ef4444',
@@ -293,12 +297,12 @@ function drawEvents(): void {
 
 function lastSeenText(value?: string | null): string {
   if (!value) return '未上报定位'
-  const timestamp = new Date(value).getTime()
-  if (!Number.isFinite(timestamp)) return '定位时间未知'
-  const seconds = Math.max(0, Math.round((Date.now() - timestamp) / 1000))
+  const parsed = parseServerTime(value)
+  if (!parsed) return '定位时间未知'
+  const seconds = Math.max(0, Math.round((Date.now() - parsed.getTime()) / 1000))
   if (seconds < 60) return '刚刚更新'
   if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`
-  return new Date(timestamp).toLocaleTimeString('zh-CN', {
+  return parsed.toLocaleTimeString('zh-CN', {
     hour: '2-digit',
     minute: '2-digit',
   })
@@ -306,13 +310,14 @@ function lastSeenText(value?: string | null): string {
 
 function drawOfficers(): void {
   clear(officerMarkers)
-  if (!amap.value || !showOfficers.value) return
+  const api = AMap.value
+  if (!amap.value || !api || !showOfficers.value) return
 
   officers.value
     .filter((officer) => officer.latitude && officer.longitude)
     .forEach((officer) => {
       const color = OFFICER_STATUS_COLOR[officer.status]
-      const marker = new AMap.value.CircleMarker({
+      const marker = new api.CircleMarker({
         center: [officer.longitude, officer.latitude],
         radius: 7,
         strokeColor: color,
@@ -591,8 +596,11 @@ function onTrafficToggle(): void {
 
 // ---------------------------------------------------------------- 生命周期
 
+let unmounted = false
+
 onMounted(async () => {
   await systemStore.bootstrap()
+  if (unmounted) return
   if (!videoStore.cameras.length) {
     void videoStore.loadCameras(20, false)
   }
@@ -600,6 +608,7 @@ onMounted(async () => {
   void officerApi
     .list({ limit: 200 })
     .then((result) => {
+      if (unmounted) return
       officers.value = result.items
       drawOfficers()
     })
@@ -611,10 +620,12 @@ onMounted(async () => {
   })
 
   try {
-    network.value = await roadApi.network()
+    const net = await roadApi.network()
+    if (!unmounted) network.value = net
   } catch {
-    network.value = null
+    if (!unmounted) network.value = null
   }
+  if (unmounted) return
 
   // 不再给 `amap` 赋值 —— 它现在是 useAmap 内部的 Map 实例 ref，
   // create() 会把它设好，这里重复赋值反而会断开与 composable 的联系
@@ -624,6 +635,7 @@ onMounted(async () => {
     zoom: 12,
     mapStyle: mapStyleFor(themeStore.tone),
   })
+  if (unmounted) return
 
   redrawAll()
 })
@@ -635,8 +647,10 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  unmounted = true
   offOfficerLocation?.()
   if (viewNoteTimer !== undefined) window.clearTimeout(viewNoteTimer)
+  if (navFitTimer !== undefined) window.clearTimeout(navFitTimer)
   clear(roadOverlays)
   clear(cameraMarkers)
   clear(eventMarkers)

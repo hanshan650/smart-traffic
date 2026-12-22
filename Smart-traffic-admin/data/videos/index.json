@@ -1,0 +1,326 @@
+[
+  {
+    "file": "s01-c001.mp4",
+    "name": "人民广场路口 (S01-C001)",
+    "regionName": "S01",
+    "road": "人民广场路口",
+    "pileNum": "C001",
+    "latitude": 31.2282,
+    "longitude": 121.4712
+  },
+  {
+    "file": "s01-c002.mp4",
+    "name": "外滩中山东一路 (S01-C002)",
+    "regionName": "S01",
+    "road": "外滩中山东一路",
+    "pileNum": "C002",
+    "latitude": 31.2378,
+    "longitude": 121.49
+  },
+  {
+    "file": "s01-c003.mp4",
+    "name": "陆家嘴环路 (S01-C003)",
+    "regionName": "S01",
+    "road": "陆家嘴环路",
+    "pileNum": "C003",
+    "latitude": 31.2378,
+    "longitude": 121.5025
+  },
+  {
+    "file": "s01-c004.mp4",
+    "name": "静安寺南京西路 (S01-C004)",
+    "regionName": "S01",
+    "road": "静安寺南京西路",
+    "pileNum": "C004",
+    "latitude": 31.2228,
+    "longitude": 121.4455
+  },
+  {
+    "file": "s01-c005.mp4",
+    "name": "徐家汇肇嘉浜路 (S01-C005)",
+    "regionName": "S01",
+    "road": "徐家汇肇嘉浜路",
+    "pileNum": "C005",
+    "latitude": 31.1928,
+    "longitude": 121.437
+  },
+  {
+    "file": "s03-c010.mp4",
+    "name": "虹桥枢纽高架 (S03-C010)",
+    "regionName": "S03",
+    "road": "虹桥枢纽高架",
+    "pileNum": "C010",
+    "latitude": 31.1948,
+    "longitude": 121.3225
+  },
+  {
+    "file": "s03-c011.mp4",
+    "name": "上海南站沪闵路 (S03-C011)",
+    "regionName": "S03",
+    "road": "上海南站沪闵路",
+    "pileNum": "C011",
+    "latitude": 31.1528,
+    "longitude": 121.4275
+  },
+  {
+    "file": "s03-c012.mp4",
+    "name": "五角场淞沪路 (S03-C012)",
+    "regionName": "S03",
+    "road": "五角场淞沪路",
+    "pileNum": "C012",
+    "latitude": 31.2978,
+    "longitude": 121.515
+  },
+  {
+    "file": "s03-c013.mp4",
+    "name": "世纪大道东方路 (S03-C013)",
+    "regionName": "S03",
+    "road": "世纪大道东方路",
+    "pileNum": "C013",
+    "latitude": 31.2278,
+    "longitude": 121.5325
+  },
+  {
+    "file": "s03-c014.mp4",
+    "name": "内环沪闵立交 (S03-C014)",
+    "regionName": "S03",
+    "road": "内环沪闵立交",
+    "pileNum": "C014",
+    "latitude": 31.1678,
+    "longitude": 121.4175
+  },
+  {
+    "file": "s03-c015.mp4",
+    "name": "中环北翟路立交 (S03-C015)",
+    "regionName": "S03",
+    "road": "中环北翟路立交",
+    "pileNum": "C015",
+    "latitude": 31.2178,
+    "longitude": 121.36
+  },
+  {
+    "file": "s04-c016.mp4",
+    "name": "南北高架天目路 (S04-C016)",
+    "regionName": "S04",
+    "road": "南北高架天目路",
+    "pileNum": "C016",
+    "latitude": 31.2478,
+    "longitude": 121.4675
+  },
+  {
+    "file": "s04-c017.mp4",
+    "name": "人民广场路口 (S04-C017)",
+    "regionName": "S04",
+    "road": "人民广场路口",
+    "pileNum": "C017",
+    "latitude": 31.2304,
+    "longitude": 121.4712
+  },
+  {
+    "file": "s04-c018.mp4",
+    "name": "外滩中山东一路 (S04-C018)",
+    "regionName": "S04",
+    "road": "外滩中山东一路",
+    "pileNum": "C018",
+    "latitude": 31.24,
+    "longitude": 121.49
+  },
+  {
+    "file": "s04-c019.mp4",
+    "name": "陆家嘴环路 (S04-C019)",
+    "regionName": "S04",
+    "road": "陆家嘴环路",
+    "pileNum": "C019",
+    "latitude": 31.24,
+    "longitude": 121.5025
+  },
+  {
+    "file": "s04-c020.mp4",
+    "name": "静安寺南京西路 (S04-C020)",
+    "regionName": "S04",
+    "road": "静安寺南京西路",
+    "pileNum": "C020",
+    "latitude": 31.225,
+    "longitude": 121.4455
+  },
+  {
+    "file": "s04-c021.mp4",
+    "name": "徐家汇肇嘉浜路 (S04-C021)",
+    "regionName": "S04",
+    "road": "徐家汇肇嘉浜路",
+    "pileNum": "C021",
+    "latitude": 31.195,
+    "longitude": 121.437
+  },
+  {
+    "file": "s04-c022.mp4",
+    "name": "虹桥枢纽高架 (S04-C022)",
+    "regionName": "S04",
+    "road": "虹桥枢纽高架",
+    "pileNum": "C022",
+    "latitude": 31.197,
+    "longitude": 121.3225
+  },
+  {
+    "file": "s04-c023.mp4",
+    "name": "上海南站沪闵路 (S04-C023)",
+    "regionName": "S04",
+    "road": "上海南站沪闵路",
+    "pileNum": "C023",
+    "latitude": 31.155,
+    "longitude": 121.4275
+  },
+  {
+    "file": "s04-c024.mp4",
+    "name": "五角场淞沪路 (S04-C024)",
+    "regionName": "S04",
+    "road": "五角场淞沪路",
+    "pileNum": "C024",
+    "latitude": 31.3,
+    "longitude": 121.515
+  },
+  {
+    "file": "s04-c025.mp4",
+    "name": "世纪大道东方路 (S04-C025)",
+    "regionName": "S04",
+    "road": "世纪大道东方路",
+    "pileNum": "C025",
+    "latitude": 31.23,
+    "longitude": 121.5325
+  },
+  {
+    "file": "s04-c026.mp4",
+    "name": "内环沪闵立交 (S04-C026)",
+    "regionName": "S04",
+    "road": "内环沪闵立交",
+    "pileNum": "C026",
+    "latitude": 31.17,
+    "longitude": 121.4175
+  },
+  {
+    "file": "s04-c027.mp4",
+    "name": "中环北翟路立交 (S04-C027)",
+    "regionName": "S04",
+    "road": "中环北翟路立交",
+    "pileNum": "C027",
+    "latitude": 31.22,
+    "longitude": 121.36
+  },
+  {
+    "file": "s04-c028.mp4",
+    "name": "南北高架天目路 (S04-C028)",
+    "regionName": "S04",
+    "road": "南北高架天目路",
+    "pileNum": "C028",
+    "latitude": 31.25,
+    "longitude": 121.4675
+  },
+  {
+    "file": "s04-c029.mp4",
+    "name": "人民广场路口 (S04-C029)",
+    "regionName": "S04",
+    "road": "人民广场路口",
+    "pileNum": "C029",
+    "latitude": 31.2326,
+    "longitude": 121.4712
+  },
+  {
+    "file": "s04-c030.mp4",
+    "name": "外滩中山东一路 (S04-C030)",
+    "regionName": "S04",
+    "road": "外滩中山东一路",
+    "pileNum": "C030",
+    "latitude": 31.2422,
+    "longitude": 121.49
+  },
+  {
+    "file": "s04-c031.mp4",
+    "name": "陆家嘴环路 (S04-C031)",
+    "regionName": "S04",
+    "road": "陆家嘴环路",
+    "pileNum": "C031",
+    "latitude": 31.2422,
+    "longitude": 121.5025
+  },
+  {
+    "file": "s04-c032.mp4",
+    "name": "静安寺南京西路 (S04-C032)",
+    "regionName": "S04",
+    "road": "静安寺南京西路",
+    "pileNum": "C032",
+    "latitude": 31.2272,
+    "longitude": 121.4455
+  },
+  {
+    "file": "s04-c033.mp4",
+    "name": "徐家汇肇嘉浜路 (S04-C033)",
+    "regionName": "S04",
+    "road": "徐家汇肇嘉浜路",
+    "pileNum": "C033",
+    "latitude": 31.1972,
+    "longitude": 121.437
+  },
+  {
+    "file": "s04-c034.mp4",
+    "name": "虹桥枢纽高架 (S04-C034)",
+    "regionName": "S04",
+    "road": "虹桥枢纽高架",
+    "pileNum": "C034",
+    "latitude": 31.1992,
+    "longitude": 121.3225
+  },
+  {
+    "file": "s04-c035.mp4",
+    "name": "上海南站沪闵路 (S04-C035)",
+    "regionName": "S04",
+    "road": "上海南站沪闵路",
+    "pileNum": "C035",
+    "latitude": 31.1572,
+    "longitude": 121.4275
+  },
+  {
+    "file": "s04-c036.mp4",
+    "name": "五角场淞沪路 (S04-C036)",
+    "regionName": "S04",
+    "road": "五角场淞沪路",
+    "pileNum": "C036",
+    "latitude": 31.3022,
+    "longitude": 121.515
+  },
+  {
+    "file": "s04-c037.mp4",
+    "name": "世纪大道东方路 (S04-C037)",
+    "regionName": "S04",
+    "road": "世纪大道东方路",
+    "pileNum": "C037",
+    "latitude": 31.2322,
+    "longitude": 121.5325
+  },
+  {
+    "file": "s04-c038.mp4",
+    "name": "内环沪闵立交 (S04-C038)",
+    "regionName": "S04",
+    "road": "内环沪闵立交",
+    "pileNum": "C038",
+    "latitude": 31.1722,
+    "longitude": 121.4175
+  },
+  {
+    "file": "s04-c039.mp4",
+    "name": "中环北翟路立交 (S04-C039)",
+    "regionName": "S04",
+    "road": "中环北翟路立交",
+    "pileNum": "C039",
+    "latitude": 31.2222,
+    "longitude": 121.36
+  },
+  {
+    "file": "s04-c040.mp4",
+    "name": "南北高架天目路 (S04-C040)",
+    "regionName": "S04",
+    "road": "南北高架天目路",
+    "pileNum": "C040",
+    "latitude": 31.2522,
+    "longitude": 121.4675
+  }
+]

@@ -64,12 +64,15 @@ def center_distance(a: BBox, b: BBox) -> float:
 
 
 def normalized_distance(base: BBox, target: BBox) -> float:
-    """以目标尺寸为基准归一化的中心距。
+    """以双方平均目标尺寸为基准归一化的中心距（对称）。
 
     用于消除"远近尺度差异"：远距离目标即使实际相距很近，
-    其归一化坐标差也可能很大，反之亦然。
+    其归一化坐标差也可能很大，反之亦然。采用双方特征尺寸均值
+    保证 ``normalized_distance(a, b) == normalized_distance(b, a)``。
     """
-    scale = max(base.w, base.h, 1e-6)
+    scale_a = max(base.w, base.h, 1e-6)
+    scale_b = max(target.w, target.h, 1e-6)
+    scale = (scale_a + scale_b) / 2.0
     return center_distance(base, target) / scale
 
 

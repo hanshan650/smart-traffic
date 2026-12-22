@@ -105,7 +105,7 @@ class AccidentConfig:
 
     # ---- 判据阈值 ----
     iou_threshold: float = 0.05
-    center_distance_threshold: float = 0.10
+    center_distance_threshold: float = 1.0
     speed_drop_threshold: float = 0.60
     ttc_threshold: float = 1.5
     heading_change_threshold: float = 1.5   # 弧度/秒
@@ -277,16 +277,21 @@ def time_to_collision(
 
         ``TTC = d_now / ((d_old − d_now) / Δt)``
     """
-    size = min(track_a.age, track_b.age, window + 1)
-    if size < 2:
+    span = window + 1
+    map_a = {p.frame_index: p for p in track_a.points[-span * 2 :]}
+    map_b = {p.frame_index: p for p in track_b.points[-span * 2 :]}
+    common_frames = sorted(set(map_a) & set(map_b))
+    if len(common_frames) < 2:
         return None
 
-    pts_a = track_a.points[-size:]
-    pts_b = track_b.points[-size:]
+    f_old = common_frames[max(0, len(common_frames) - span)]
+    f_now = common_frames[-1]
+    pa_old, pb_old = map_a[f_old], map_b[f_old]
+    pa_now, pb_now = map_a[f_now], map_b[f_now]
 
-    d_old = center_distance(pts_a[0].bbox, pts_b[0].bbox)
-    d_now = center_distance(pts_a[-1].bbox, pts_b[-1].bbox)
-    dt = pts_a[-1].timestamp - pts_a[0].timestamp
+    d_old = center_distance(pa_old.bbox, pb_old.bbox)
+    d_now = center_distance(pa_now.bbox, pb_now.bbox)
+    dt = pa_now.timestamp - pa_old.timestamp
 
     if dt <= 0:
         return None
@@ -360,6 +365,8 @@ def evaluate_pair(
     config: AccidentConfig,
     all_tracks: Sequence[Track] | None = None,
     frame_index: int = 0,
+    _precomputed: dict[int, tuple[float, float, float, float, bool]] | None = None,
+    _slowed_ids: set[int] | None = None,
 ) -> AccidentCandidate | None:
     """对一对轨迹做碰撞评估。
 
@@ -367,6 +374,8 @@ def evaluate_pair(
     """
     # ---- 轨迹质量门槛 ----
     if track_a.age < config.min_track_age or track_b.age < config.min_track_age:
+        return None
+    if track_a.missed > 0 or track_b.missed > 0:
         return None
 
     classes = (track_a.class_name, track_b.class_name)
@@ -378,40 +387,35 @@ def evaluate_pair(
     # ---- 计算四条判据 ----
     contact_val, raw_iou = contact_score(track_a, track_b, config)
 
-    drop_a, raw_drop_a = speed_drop_score(track_a, config)
-    drop_b, raw_drop_b = speed_drop_score(track_b, config)
+    if _precomputed and track_a.track_id in _precomputed:
+        drop_a, raw_drop_a, head_a, raw_head_a, stat_a = _precomputed[track_a.track_id]
+    else:
+        drop_a, raw_drop_a = speed_drop_score(track_a, config)
+        head_a, raw_head_a = heading_change_score(track_a, config)
+        stat_a = track_a.is_stationary(config.stationary_speed)
+
+    if _precomputed and track_b.track_id in _precomputed:
+        drop_b, raw_drop_b, head_b, raw_head_b, stat_b = _precomputed[track_b.track_id]
+    else:
+        drop_b, raw_drop_b = speed_drop_score(track_b, config)
+        head_b, raw_head_b = heading_change_score(track_b, config)
+        stat_b = track_b.is_stationary(config.stationary_speed)
+
     speed_val = max(drop_a, drop_b)
     raw_drop = max(raw_drop_a, raw_drop_b)
 
     ttc = time_to_collision(track_a, track_b, config.analysis_window)
     ttc_val, raw_ttc = ttc_score(ttc, config)
 
-    heading_val = max(
-        heading_change_score(track_a, config)[0],
-        heading_change_score(track_b, config)[0],
-    )
-    raw_heading = max(
-        heading_change_score(track_a, config)[1],
-        heading_change_score(track_b, config)[1],
-    )
+    heading_val = max(head_a, head_b)
+    raw_heading = max(raw_head_a, raw_head_b)
 
     # ---- 硬性前提：速度变化为必需要件 ----
-    # 物理上碰撞必然改变目标速度，因此「速度骤降」不可省略。
-    # 反之，单纯的 bbox 重叠**不足以**判定碰撞：路侧视角下前后车
-    # 在图像上经常重叠（透视压缩），检测框也会因遮挡而抖动，
-    # 两者都会造成「接触命中但速度不变」的假阳性。
-    # 实测：真实高速流上，「仅接触」组合的误报率显著高于本门槛之后。
     if speed_val <= 0.0:
         return None
 
     # ---- 双方均近静止 ----
-    # 若两车始终缓慢（排队 / 违停），不构成碰撞；
-    # 但若此前有明显运动而后骤停（raw_drop 显著），则属“碰撞后停驶”，
-    # 仍需判定 —— 否则会在碰撞发生后数帧内漏检。
-    both_stationary = track_a.is_stationary(
-        config.stationary_speed
-    ) and track_b.is_stationary(config.stationary_speed)
-    if both_stationary and raw_drop < config.speed_drop_threshold:
+    if stat_a and stat_b and raw_drop < config.speed_drop_threshold:
         return None
 
     # ---- 融合评分 ----
@@ -477,9 +481,14 @@ def evaluate_pair(
     )
 
     # ---- 交通流同步减速抑制 ----
-    if all_tracks is not None and has_synchronized_slowdown(
-        all_tracks, candidate.track_ids, config
-    ):
+    if _slowed_ids is not None:
+        other_slowed = len(_slowed_ids - set(candidate.track_ids))
+        is_sync = other_slowed >= config.synchronized_count
+    else:
+        is_sync = all_tracks is not None and has_synchronized_slowdown(
+            all_tracks, candidate.track_ids, config
+        )
+    if is_sync:
         candidate.suppressed = True
         candidate.suppress_reason = '同帧存在多车同步减速，判定为交通流而非碰撞'
 
@@ -493,18 +502,25 @@ def detect_collisions(
 ) -> list[AccidentCandidate]:
     """对当前帧的全部轨迹做两两碰撞评估。
 
-    复杂度为 O(n²)。实际场景中单帧车辆数通常在 50 以内，
-    且已通过轨迹质量门槛预筛，开销可接受。
-
-    :return: 按评分降序排列的候选列表
-
-    注意：**包含被抑制的候选**（``suppressed=True``），便于离线分析
-    误报抑制规则的触发情况；实际判定应由 :class:`AccidentDetector`
-    统一过滤后再交给 L3。
+    预计算单轨迹运动学量，避免在 O(n²) 配对循环内重复执行 O(n) 的同步减速扫描。
     """
     cfg = config or AccidentConfig()
-    track_list = list(tracks)
+    track_list = [t for t in tracks if t.missed == 0 and t.age >= cfg.min_track_age]
     candidates: list[AccidentCandidate] = []
+
+    precomputed: dict[int, tuple[float, float, float, float, bool]] = {}
+    slowed_ids: set[int] = set()
+    for t in track_list:
+        d_score, d_raw = speed_drop_score(t, cfg)
+        h_score, h_raw = heading_change_score(t, cfg)
+        is_stat = t.is_stationary(cfg.stationary_speed)
+        precomputed[t.track_id] = (d_score, d_raw, h_score, h_raw, is_stat)
+        if (
+            t.age >= cfg.min_track_age * 2
+            and t.class_name in VEHICLE_CLASSES
+            and d_raw >= cfg.speed_drop_threshold
+        ):
+            slowed_ids.add(t.track_id)
 
     for i in range(len(track_list)):
         for j in range(i + 1, len(track_list)):
@@ -514,6 +530,8 @@ def detect_collisions(
                 cfg,
                 all_tracks=track_list,
                 frame_index=frame_index,
+                _precomputed=precomputed,
+                _slowed_ids=slowed_ids,
             )
             if candidate is not None:
                 candidates.append(candidate)
@@ -543,7 +561,7 @@ def detect_abnormal_stop(
     results: list[AccidentCandidate] = []
 
     for track in tracks:
-        if track.age < cfg.stop_min_age:
+        if track.missed > 0 or track.age < cfg.stop_min_age:
             continue
         if track.class_name not in VEHICLE_CLASSES:
             continue
@@ -640,14 +658,15 @@ class VoteConfirmer:
         self.window = window
         self.min_hits = min_hits
         self.score_threshold = score_threshold
-        # (id_a, id_b) -> [(frame_index, score), ...]
-        self._history: dict[tuple[int, int], list[tuple[int, float]]] = {}
-        # 已确认过的目标对，避免重复告警
-        self._confirmed: set = set()
+        # (event_type, id_a, id_b) -> [(frame_index, score), ...]
+        self._history: dict[tuple[str, int, int], list[tuple[int, float]]] = {}
+        # 已确认过的目标对 -> 最后确认帧号，避免重复告警且防止长时运行内存无限增长
+        self._confirmed: dict[tuple[str, int, int], int] = {}
 
     @staticmethod
-    def _key(candidate: AccidentCandidate) -> tuple[int, int]:
-        return tuple(sorted(candidate.track_ids))  # type: ignore[return-value]
+    def _key(candidate: AccidentCandidate) -> tuple[str, int, int]:
+        id_a, id_b = sorted(candidate.track_ids)
+        return (candidate.event_type.value, id_a, id_b)
 
     def update(
         self,
@@ -661,14 +680,19 @@ class VoteConfirmer:
             key = self._key(candidate)
             self._history.setdefault(key, []).append((frame_index, candidate.score))
 
-        # 2. 清理窗口外的历史
-        lower_bound = frame_index - self.window
+        # 2. 清理窗口外的历史及过期冷却条目
+        lower_bound = frame_index - self.window + 1
         for key in list(self._history.keys()):
             kept = [(f, s) for (f, s) in self._history[key] if f >= lower_bound]
             if kept:
                 self._history[key] = kept
             else:
                 del self._history[key]
+
+        expire_before = frame_index - max(self.window * 20, 300)
+        for key in list(self._confirmed.keys()):
+            if self._confirmed[key] < expire_before:
+                del self._confirmed[key]
 
         # 3. 投票确认
         for candidate in candidates:
@@ -681,7 +705,7 @@ class VoteConfirmer:
 
             if hits >= self.min_hits:
                 confirmed.append(candidate)
-                self._confirmed.add(key)
+                self._confirmed[key] = frame_index
 
         # 4. 附带投票信息，便于前端展示与调优
         for candidate in confirmed:

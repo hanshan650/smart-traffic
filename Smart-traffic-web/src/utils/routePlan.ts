@@ -142,18 +142,22 @@ export function projectOntoPath(
 ): PathProjection {
   if (!path.length) return { alongKm: 0, offsetM: Number.NaN }
 
-  const mLng = metersPerDegLng(lat)
-  const xs = path.map((p) => (p[0] - lng) * mLng)
-  const ys = path.map((p) => (p[1] - lat) * M_PER_DEG_LAT)
-
+  const startOffset = Math.hypot(
+    (path[0][0] - lng) * metersPerDegLng((path[0][1] + lat) / 2),
+    (path[0][1] - lat) * M_PER_DEG_LAT,
+  )
   let cumM = 0
-  let best = { alongM: 0, offsetM: Math.hypot(xs[0], ys[0]) }
+  let best = { alongM: 0, offsetM: startOffset }
 
   for (let i = 1; i < path.length; i++) {
-    const ax = xs[i - 1]
-    const ay = ys[i - 1]
-    const dx = xs[i] - ax
-    const dy = ys[i] - ay
+    // 按线段中点纬度换算经度米数，避免长路线（跨多纬度带）与查询点纬度偏差过大
+    const segMLng = metersPerDegLng((path[i - 1][1] + path[i][1]) / 2)
+    const ax = (path[i - 1][0] - lng) * segMLng
+    const ay = (path[i - 1][1] - lat) * M_PER_DEG_LAT
+    const bx = (path[i][0] - lng) * segMLng
+    const by = (path[i][1] - lat) * M_PER_DEG_LAT
+    const dx = bx - ax
+    const dy = by - ay
     const len2 = dx * dx + dy * dy
     const len = Math.sqrt(len2)
 

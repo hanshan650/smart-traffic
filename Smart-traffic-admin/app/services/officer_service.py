@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -42,7 +43,15 @@ LOCATION_ACTIVE_SECONDS = 300
 
 
 class OfficerError(RuntimeError):
-    """警员操作的业务异常（供 API 层转成 4xx）。"""
+    """警员操作的业务异常（供 API 层转成 4xx/5xx）。"""
+
+
+class OfficerUnavailableError(OfficerError):
+    """数据库不可用导致的操作失败（供 API 层映射为 503）。"""
+
+
+class OfficerConflictError(OfficerError):
+    """主键冲突等业务冲突（供 API 层映射为 409）。"""
 
 
 # ==========================================================================
@@ -62,7 +71,7 @@ def _collection():
     try:
         return mongo.get_db()['officers']
     except PyMongoError as exc:
-        raise OfficerError(f'数据库不可用：{exc}') from exc
+        raise OfficerUnavailableError(f'数据库不可用：{exc}') from exc
 
 
 # ==========================================================================
@@ -84,7 +93,7 @@ def list_officers(
     if unit:
         query['unit'] = unit
     if keyword:
-        escaped = keyword.replace('\\', '\\\\')
+        escaped = re.escape(keyword)
         query['$or'] = [
             {OFFICER_ID: {'$regex': escaped, '$options': 'i'}},
             {'name': {'$regex': escaped, '$options': 'i'}},
@@ -293,9 +302,9 @@ def create_officer(payload: OfficerCreate) -> Officer:
         result = _collection().insert_one(data)
         data['_id'] = result.inserted_id
     except DuplicateKeyError as exc:
-        raise OfficerError(f'警号已存在：{payload.officer_id}') from exc
+        raise OfficerConflictError(f'警号已存在：{payload.officer_id}') from exc
     except PyMongoError as exc:
-        raise OfficerError(f'新增警员失败：{exc}') from exc
+        raise OfficerUnavailableError(f'新增警员失败：{exc}') from exc
 
     return _to_officer(data)
 
@@ -329,7 +338,7 @@ def update_officer(officer_id: str, payload: OfficerUpdate) -> Officer | None:
             return_document=ReturnDocument.AFTER,
         )
     except PyMongoError as exc:
-        raise OfficerError(f'更新警员失败：{exc}') from exc
+        raise OfficerUnavailableError(f'更新警员失败：{exc}') from exc
 
     return _to_officer(document) if document else None
 
@@ -358,7 +367,7 @@ def update_location(
             return_document=ReturnDocument.AFTER,
         )
     except PyMongoError as exc:
-        raise OfficerError(f'更新警员位置失败：{exc}') from exc
+        raise OfficerUnavailableError(f'更新警员位置失败：{exc}') from exc
     return _to_officer(document) if document else None
 
 
@@ -372,19 +381,22 @@ def delete_officer(officer_id: str) -> bool:
 
 
 def adjust_active_cases(officer_id: str, delta: int) -> None:
-    """调整警员在办案件数（派警 +1，办结 -1）。
-
-    刻意用 ``$inc`` 而非先读后写：并发派警时读改写会互相覆盖。
-    """
+    """调整警员在办案件数（派警 +1，办结 -1），并钳位下界为 0。"""
     if not delta:
         return
     try:
         _collection().update_one(
             {OFFICER_ID: officer_id},
-            {
-                '$inc': {'active_cases': delta},
-                '$set': {'updated_at': datetime.utcnow()},
-            },
+            [
+                {
+                    '$set': {
+                        'active_cases': {
+                            '$max': [0, {'$add': [{'$ifNull': ['$active_cases', 0]}, delta]}]
+                        },
+                        'updated_at': datetime.utcnow(),
+                    }
+                }
+            ],
         )
     except PyMongoError as exc:
         raise OfficerError(f'更新在办案件数失败：{exc}') from exc

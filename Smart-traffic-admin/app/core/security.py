@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core import permissions
@@ -68,7 +69,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if permissions.is_public(path):
             # 公开接口也可能带 cookie（民众端与警务端同域）。带上就顺手解析，
             # 让公开接口有机会知道"是谁在访问"，但不强制
-            request.state.user = _try_load(request)
+            request.state.user = await _try_load(request)
             return await call_next(request)
 
         token = request.cookies.get(settings.auth_cookie_name, '')
@@ -76,8 +77,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return _unauthorized('请先登录')
 
         try:
-            document = auth_service.get_session(token)
+            document = await run_in_threadpool(auth_service.get_session, token)
         except auth_service.AuthError as exc:
+            if exc.status_code == 503:
+                return JSONResponse(
+                    status_code=503,
+                    content={'success': False, 'error': str(exc)},
+                )
             return _unauthorized(str(exc))
 
         if document is None:
@@ -95,18 +101,18 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 content={'success': False, 'error': str(exc)},
             )
 
-        # 记住最近活跃时间。不阻塞主流程，失败也不影响本次请求
-        auth_service.touch_session(token)
+        # 记住最近活跃时间（已内存节流，不阻塞事件循环）
+        await run_in_threadpool(auth_service.touch_session, token)
 
         return await call_next(request)
 
 
-def _try_load(request: Request) -> CurrentUser | None:
+async def _try_load(request: Request) -> CurrentUser | None:
     token = request.cookies.get(settings.auth_cookie_name, '')
     if not token:
         return None
     try:
-        document = auth_service.get_session(token)
+        document = await run_in_threadpool(auth_service.get_session, token)
     except auth_service.AuthError:
         return None
     return CurrentUser(document) if document else None

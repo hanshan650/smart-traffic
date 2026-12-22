@@ -130,7 +130,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     auth_service.ensure_indexes()
     try:
         usable = officer_service.count_with_credentials()
-        total = len(officer_service.list_officers(limit=500).items)
+        total = officer_service.list_officers(limit=1).total
     except Exception:
         usable, total = -1, -1
 

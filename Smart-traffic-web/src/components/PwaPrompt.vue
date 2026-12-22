@@ -23,12 +23,15 @@ import { useRegisterSW } from 'virtual:pwa-register/vue'
 /** 是否民众端 —— 安装引导只对它显示 */
 const props = defineProps<{ citizen?: boolean }>()
 
+let swUpdateTimer: ReturnType<typeof setInterval> | null = null
+
 const { needRefresh, updateServiceWorker } = useRegisterSW({
   onRegisteredSW(_url: string, registration: any) {
     // 每小时检查一次更新。不设更密的间隔：更新检查会打网络，
     // 而这类应用的更新频率本来就不高。
     if (registration) {
-      setInterval(() => registration.update?.(), 60 * 60 * 1000)
+      if (swUpdateTimer !== null) clearInterval(swUpdateTimer)
+      swUpdateTimer = setInterval(() => registration.update?.(), 60 * 60 * 1000)
     }
   },
 })
@@ -94,6 +97,10 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (swUpdateTimer !== null) {
+    clearInterval(swUpdateTimer)
+    swUpdateTimer = null
+  }
   window.removeEventListener('online', onOnline)
   window.removeEventListener('offline', onOffline)
   window.removeEventListener('beforeinstallprompt', onInstallPrompt)

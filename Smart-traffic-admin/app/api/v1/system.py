@@ -20,12 +20,13 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.models.schemas import CamelModel, HealthStatus, StatsOverview
 from app.realtime import ws_manager
 from app.realtime.ws_manager import manager
-from app.services import detector, event_service, runtime_config, video_source
+from app.services import auth_service, detector, event_service, runtime_config, video_source
 
 router = APIRouter(tags=['系统'])
 
@@ -73,7 +74,7 @@ def stats() -> StatsOverview:
         provider = video_source.get_provider()
         result = provider.list_cameras(count=1)
         camera_total = result.total_all
-        camera_online = sum(1 for cam in result.cameras if cam.online)
+        camera_online = result.total_online
     except Exception:
         pass
 
@@ -167,16 +168,24 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     **WebSocket 不走 HTTP 中间件**，所以鉴权要在这里单独做一次。
     握手请求会带上同源 cookie，因此能复用同一套会话。
     """
-    from app.core.config import settings
-    from app.services import auth_service
-
     token = websocket.cookies.get(settings.auth_cookie_name, '')
     document = None
+    db_error = False
     if token:
         try:
-            document = auth_service.get_session(token)
-        except Exception:
+            document = await run_in_threadpool(auth_service.get_session, token)
+        except auth_service.AuthError as exc:
+            if exc.status_code == 503:
+                db_error = True
             document = None
+        except Exception:
+            db_error = True
+            document = None
+
+    if db_error:
+        await websocket.accept()
+        await websocket.close(code=1011, reason='会话服务暂时不可用，请稍后重试')
+        return
 
     if document is None:
         # 先 accept 再 close：未握手就 close，浏览器只会看到 403 与

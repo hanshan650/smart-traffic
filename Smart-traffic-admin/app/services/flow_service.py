@@ -85,6 +85,10 @@ def analyze_frames(
 
     :param detect: 检测函数，默认用 YOLO；测试时可注入替身。
     """
+    if not frame_paths:
+        raise ValueError('frame_paths 不能为空')
+
+    safe_fps = fps if fps and fps > 0 else FALLBACK_FPS
     config = config or FlowConfig()
     detect_fn = detect or yolo_detector.detect_image
 
@@ -96,7 +100,7 @@ def analyze_frames(
     )
 
     per_frame_counts: list[int] = []
-    # track_id -> 该轨迹在各帧被判定的类别计数（**累积**，不含当前帧状态）
+    # track_id -> 该轨迹在真实观测帧中被判定的类别计数
     votes: dict[int, Counter] = defaultdict(Counter)
     # track_id -> 最后一次观测时的累计帧数
     last_age: dict[int, int] = {}
@@ -115,14 +119,18 @@ def analyze_frames(
             best_frame_count = outcome.total_vehicles
             best_frame_path = path
 
-        # update() 已按 min_hits 过滤，此处出现的即为"已确认轨迹"。
-        # 必须逐帧累积而不是最后读 active_tracks()：轨迹在连续 max_age 帧
-        # 未匹配后会被跟踪器删除，若最后才取，则"已驶离画面的车"会丢失 ——
-        # 这对事故识别无妨（只关心当前险情），但流量计数必须统计全部目标。
-        for track in tracker.update(outcome.objects, index, index / fps):
+        # 流量计数仅关联车辆目标（排除行人，与 outcome.total_vehicles 口径一致）
+        vehicle_objects = [
+            obj for obj in outcome.objects if obj.class_name in yolo_detector.VEHICLE_CLASS_NAMES
+        ]
+        for track in tracker.update(vehicle_objects, index, index / safe_fps):
             if track.track_id not in votes:
                 order.append(track.track_id)
-            votes[track.track_id][track.class_name] += 1
+                # 首次跨过 min_hits 时补录前期已观测点，且跳过未匹配帧避免幽灵票
+                for pt in track.points:
+                    votes[track.track_id][pt.class_name] += 1
+            elif track.missed == 0:
+                votes[track.track_id][track.last.class_name] += 1
             last_age[track.track_id] = track.age
 
     tracks: list[dict[str, Any]] = []
@@ -144,16 +152,17 @@ def analyze_frames(
         })
 
     track_total = len(tracks)
+    median_frame_count = round(statistics.median(per_frame_counts)) if per_frame_counts else 0
 
     return {
         'method': 'temporal',
         'frameCount': len(frame_paths),
-        'fps': round(fps, 3),
-        'durationSeconds': round(len(frame_paths) / fps, 2) if fps else 0.0,
+        'fps': round(safe_fps, 3),
+        'durationSeconds': round(len(frame_paths) / safe_fps, 2),
         # ---- 聚合结果（推荐使用）----
         'totalVehicles': track_total,
         'vehicleCounts': counts,
-        'congestionLevel': yolo_detector.classify_congestion(track_total).value,
+        'congestionLevel': yolo_detector.classify_congestion(max(median_frame_count, 0)).value,
         'tracks': tracks,
         # ---- 单帧结果（用于对比与评估聚合到底带来了什么）----
         'perFrameCounts': per_frame_counts,

@@ -149,18 +149,31 @@ export function buildRouteContext(options: RouteContextOptions): RouteContext {
   // 这条分支很常见（用户不授权、非 HTTPS、室内无信号），
   // 绝不能因为算不出距离就让整页空白。
   if (!fix) {
+    const road = manualRoad ?? ''
+    const toUnfixed = (event: PublicEvent): EventFix => ({
+      event,
+      distanceKm: Number.NaN,
+      bearing: null,
+      ahead: null,
+    })
+    const locatedEvents = events.filter(hasPoint)
+    const onRoute = road
+      ? locatedEvents.filter((e) => e.roadName === road).map(toUnfixed)
+      : []
+    const offRoute = (road
+      ? locatedEvents.filter((e) => e.roadName !== road)
+      : locatedEvents
+    ).map(toUnfixed)
     return {
       hasFix: false,
-      currentRoad: manualRoad ?? '',
-      source: manualRoad ? 'manual' : 'none',
+      currentRoad: road,
+      source: road ? 'manual' : 'none',
       roadDistanceKm: null,
-      onRoute: [],
-      ahead: [],
+      onRoute,
+      ahead: onRoute,
       passed: [],
       far: [],
-      offRoute: events
-        .filter(hasPoint)
-        .map((event) => ({ event, distanceKm: Number.NaN, bearing: null, ahead: null })),
+      offRoute,
       unlocated,
     }
   }
@@ -172,13 +185,18 @@ export function buildRouteContext(options: RouteContextOptions): RouteContext {
     const lat = event.latitude as number
     const lng = event.longitude as number
     const distanceKm = haversineKm(fix.lat, fix.lng, lat, lng)
-    const bearing = bearingDeg(fix.lat, fix.lng, lat, lng)
+    // 同点或极近（<10m）时方位角退化为 0，不能按正北方位误判为“已在身后”
+    const collocated = distanceKm < 0.01
+    const bearing = collocated ? null : bearingDeg(fix.lat, fix.lng, lat, lng)
 
     located.push({
       event,
       distanceKm,
       bearing,
-      ahead: fix.heading === null ? null : isAhead(bearing, fix.heading),
+      ahead:
+        fix.heading === null || bearing === null
+          ? null
+          : isAhead(bearing, fix.heading),
     })
   }
 

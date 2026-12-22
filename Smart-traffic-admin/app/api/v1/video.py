@@ -50,7 +50,7 @@ def list_cameras(
     exclude: str = Query('', description='逗号分隔的已排除摄像头编号'),
 ) -> CameraListResponse:
     """按视野范围检索摄像头，支持排除已添加项以支持"加载更多"。"""
-    excluded = [item for item in exclude.split(',') if item]
+    excluded = [item.strip() for item in exclude.split(',') if item.strip()]
 
     try:
         provider = video_source.get_provider(source)
@@ -64,6 +64,7 @@ def list_cameras(
         cameras=result.cameras,
         total_available=result.total_available,
         total_all=result.total_all,
+        total_online=result.total_online,
     )
 
 
@@ -144,9 +145,12 @@ def offline_video_file(
     if not path.is_file():
         raise HTTPException(status_code=404, detail='视频文件不存在')
 
+    import mimetypes
+
+    media_type, _ = mimetypes.guess_type(str(path))
     return FileResponse(
         path,
-        media_type='video/mp4',
+        media_type=media_type or 'video/mp4',
         headers={'Cache-Control': 'no-cache'},
     )
 
@@ -259,7 +263,11 @@ def _validate_upstream_url(url: str, provider) -> None:
         raise _proxy_error(502, '上游资源域名解析失败') from exc
 
     for address in addresses:
-        ip = ipaddress.ip_address(address[4][0])
+        ip_str = str(address[4][0]).split('%', 1)[0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+        except ValueError as exc:
+            raise _proxy_error(403, '上游资源解析出非法 IP 地址') from exc
         if not ip.is_global:
             raise _proxy_error(403, '上游资源不得指向内网或保留地址')
 

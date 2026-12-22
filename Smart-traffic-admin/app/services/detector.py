@@ -151,19 +151,18 @@ def _load_model_once() -> Any:
     path = _resolve_model_path()
     if path is None:
         searched = ', '.join(str(d) for d in settings.yolo_search_dirs)
-        _load_error = (
+        raise DetectorUnavailable(
             f'未找到模型权重 {settings.yolo_model_path}。'
             f'已搜索目录：{searched}。'
             f'可从 https://github.com/ultralytics/assets/releases 下载后放入其中之一。'
         )
-        raise DetectorUnavailable(_load_error)
 
     try:
-        _model = YOLO(str(path))
+        loaded = YOLO(str(path))
         _model_path = path
+        _model = loaded
     except Exception as exc:  # 权重损坏等
-        _load_error = f'模型加载失败：{exc}'
-        raise DetectorUnavailable(_load_error) from exc
+        raise DetectorUnavailable(f'模型加载失败：{exc}') from exc
 
     return _model
 
@@ -264,15 +263,19 @@ def _predict(source: Any) -> DetectOutcome:
                 class_name = CLASS_ALIAS.get(raw_name, raw_name)
 
                 x1, y1, x2, y2 = (float(value) for value in box.xyxy[0])
+                nx1 = max(0.0, min(1.0, x1 / width))
+                ny1 = max(0.0, min(1.0, y1 / height))
+                nx2 = max(0.0, min(1.0, x2 / width))
+                ny2 = max(0.0, min(1.0, y2 / height))
                 objects.append(DetectedObject(
                     class_id=class_id,
                     class_name=class_name,
                     confidence=round(float(box.conf[0]), 4),
                     bbox=BBox(
-                        x=round(x1 / width, 5),
-                        y=round(y1 / height, 5),
-                        w=round((x2 - x1) / width, 5),
-                        h=round((y2 - y1) / height, 5),
+                        x=round(nx1, 5),
+                        y=round(ny1, 5),
+                        w=round(max(0.0, nx2 - nx1), 5),
+                        h=round(max(0.0, ny2 - ny1), 5),
                     ),
                 ))
 

@@ -26,6 +26,7 @@ import type {
   FlowResult,
   HealthStatus,
   Incident,
+  IncidentCreatePayload,
   IncidentListResponse,
   IncidentStats,
   LookupAuditEntry,
@@ -33,8 +34,10 @@ import type {
   MlTrainJob,
   ModelStatus,
   Officer,
+  OfficerCreatePayload,
   OfficerListResponse,
   OfficerStats,
+  OfficerUpdatePayload,
   OwnerLookupResult,
   RoadNetwork,
   RoleOption,
@@ -171,7 +174,8 @@ export const detectionApi = {
     form.append('road_id', roadId)
     return http
       .post<DetectionResult>('/detection/image', form, {
-        headers: { 'Content-Type': 'multipart/form-data' },
+        // 设为 undefined 让浏览器自动补充 multipart boundary
+        headers: { 'Content-Type': undefined },
         timeout: 60000,
       })
       .then((r) => r.data)
@@ -206,11 +210,14 @@ export const eventApi = {
   list: (params: { status?: string; level?: string; limit?: number; skip?: number } = {}) =>
     http.get<EventListResponse>('/events', { params }).then((r) => r.data),
 
-  detail: (eventId: string) => http.get<TrafficEvent>(`/events/${eventId}`).then((r) => r.data),
+  detail: (eventId: string) =>
+    http.get<TrafficEvent>(`/events/${encodeURIComponent(eventId)}`).then((r) => r.data),
 
   /** 一键确认 / 误报 */
   review: (eventId: string, payload: EventReviewPayload) =>
-    http.post<TrafficEvent>(`/events/${eventId}/review`, payload).then((r) => r.data),
+    http
+      .post<TrafficEvent>(`/events/${encodeURIComponent(eventId)}/review`, payload)
+      .then((r) => r.data),
 
   stats: () =>
     http
@@ -313,13 +320,13 @@ export const officerApi = {
 
   /** 详情。注意入参是**警号**而非数据库 id */
   detail: (officerId: string) =>
-    http.get<Officer>(`/officers/${officerId}`).then((r) => r.data),
+    http.get<Officer>(`/officers/${encodeURIComponent(officerId)}`).then((r) => r.data),
 
-  create: (payload: Record<string, unknown>) =>
+  create: (payload: OfficerCreatePayload) =>
     http.post<Officer>('/officers', payload).then((r) => r.data),
 
-  update: (officerId: string, payload: Record<string, unknown>) =>
-    http.put<Officer>(`/officers/${officerId}`, payload).then((r) => r.data),
+  update: (officerId: string, payload: OfficerUpdatePayload) =>
+    http.put<Officer>(`/officers/${encodeURIComponent(officerId)}`, payload).then((r) => r.data),
 
   /** 上报警员实时位置（GCJ-02），成功后后端会广播 officer:update */
   updateLocation: (
@@ -331,7 +338,9 @@ export const officerApi = {
       .then((r) => r.data),
 
   remove: (officerId: string) =>
-    http.delete<{ success: boolean; message: string }>(`/officers/${officerId}`).then((r) => r.data),
+    http
+      .delete<{ success: boolean; message: string }>(`/officers/${encodeURIComponent(officerId)}`)
+      .then((r) => r.data),
 
   /** 导入示例警员（幂等）。reset=true 会先清空 */
   seed: (reset = false) =>
@@ -357,20 +366,22 @@ export const incidentApi = {
     http.get<DispatchAlgorithmInfo>('/incidents/algorithm').then((r) => r.data),
 
   detail: (incidentId: string) =>
-    http.get<Incident>(`/incidents/${incidentId}`).then((r) => r.data),
+    http.get<Incident>(`/incidents/${encodeURIComponent(incidentId)}`).then((r) => r.data),
 
-  create: (payload: Record<string, unknown>) =>
+  create: (payload: IncidentCreatePayload) =>
     http.post<Incident>('/incidents', payload).then((r) => r.data),
 
   /** 向外部平台上报警情 */
   report: (incidentId: string, reporter = '') =>
     http
-      .post<Incident>(`/incidents/${incidentId}/report`, null, { params: { reporter } })
+      .post<Incident>(`/incidents/${encodeURIComponent(incidentId)}/report`, null, {
+        params: { reporter },
+      })
       .then((r) => r.data),
 
   /** 重试上报 */
   retry: (incidentId: string) =>
-    http.post<Incident>(`/incidents/${incidentId}/retry`, null).then((r) => r.data),
+    http.post<Incident>(`/incidents/${encodeURIComponent(incidentId)}/retry`, null).then((r) => r.data),
 
   /** 智能派警。无人可派时后端返回 409 */
   dispatch: (
@@ -378,13 +389,17 @@ export const incidentApi = {
     payload: { strategy?: DispatchStrategy; officerId?: string; topN?: number; note?: string },
   ) =>
     http
-      .post<Incident>(`/incidents/${incidentId}/dispatch`, payload, { timeout: 60000 })
+      .post<Incident>(`/incidents/${encodeURIComponent(incidentId)}/dispatch`, payload, {
+        timeout: 60000,
+      })
       .then((r) => r.data),
 
   /** 处置流转：accept 接警 / arrive 到场 / close 办结 */
   updateStatus: (incidentId: string, action: string, note = '') =>
     http
-      .post<Incident>(`/incidents/${incidentId}/status`, null, { params: { action, note } })
+      .post<Incident>(`/incidents/${encodeURIComponent(incidentId)}/status`, null, {
+        params: { action, note },
+      })
       .then((r) => r.data),
 }
 
@@ -425,7 +440,7 @@ export const surveillanceApi = {
   toggleCamera: (cameraId: string, enabled: boolean) =>
     http
       .post<{ success: boolean; camera: CameraWatchState }>(
-        `/surveillance/cameras/${cameraId}/toggle`,
+        `/surveillance/cameras/${encodeURIComponent(cameraId)}/toggle`,
         null,
         { params: { enabled } },
       )
@@ -462,12 +477,17 @@ export const surveillanceApi = {
       .then((r) => r.data),
 
   alertDetail: (alertId: string) =>
-    http.get<StallAlert & { success: boolean }>(`/surveillance/alerts/${alertId}`).then((r) => r.data),
+    http
+      .get<StallAlert & { success: boolean }>(`/surveillance/alerts/${encodeURIComponent(alertId)}`)
+      .then((r) => r.data),
 
   /** 告警处置（核验 / 误报 / 已处置） */
   updateAlert: (alertId: string, status: string, note = '') =>
     http
-      .post<StallAlert>(`/surveillance/alerts/${alertId}/status`, { status, note })
+      .post<StallAlert>(`/surveillance/alerts/${encodeURIComponent(alertId)}/status`, {
+        status,
+        note,
+      })
       .then((r) => r.data),
 
   /** 算法说明与三个适配器通道的可用状态 */

@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from collections.abc import Sequence
 
@@ -78,11 +79,25 @@ class Track:
     points: list[TrackPoint] = field(default_factory=list)
     # 连续未匹配帧数（IoUTracker 维护；ByteTrack 路径下恒为 0）
     missed: int = 0
+    max_points: int = 1800
 
     # ------------------------------------------------------------ 基础属性
     def append(self, point: TrackPoint) -> None:
         self.points.append(point)
-        self.class_name = point.class_name   # 以最新观测为准（类别可能被修正）
+        if self.max_points > 0 and len(self.points) > self.max_points:
+            # 保留足够长的时间窗口并防止 24h 长时巡检下内存无限增长
+            del self.points[: len(self.points) - self.max_points]
+        # 近期滑窗多数投票更新类别，避免单帧误分类导致 IoUTracker 类别锁定失败
+        recent = self.points[-5:]
+        if len(recent) <= 2:
+            self.class_name = point.class_name
+        else:
+            counts = Counter(p.class_name for p in recent)
+            top_count = counts.most_common(1)[0][1]
+            if counts[point.class_name] == top_count:
+                self.class_name = point.class_name
+            else:
+                self.class_name = counts.most_common(1)[0][0]
         self.missed = 0
 
     @property
@@ -152,11 +167,16 @@ class Track:
         而正常跟车、变道则不会。
         """
         pts = self.points
-        if len(pts) < window * 2:
-            return 0.0
-
-        before = pts[-2 * window : -window]
-        after = pts[-window :]
+        if window <= 1:
+            if len(pts) < 3:
+                return 0.0
+            before = pts[-3:-1]
+            after = pts[-2:]
+        else:
+            if len(pts) < window * 2:
+                return 0.0
+            before = pts[-2 * window : -window]
+            after = pts[-window :]
 
         v_before = _segment_speed(before)
         v_after = _segment_speed(after)
@@ -174,11 +194,16 @@ class Track:
         而正常变道也会产生转向，因此**该判据权重应显著低于速度骤降**。
         """
         pts = self.points
-        if len(pts) < window * 2:
-            return 0.0
-
-        before = pts[-2 * window : -window + 1]
-        after = pts[-window :]
+        if window <= 1:
+            if len(pts) < 3:
+                return 0.0
+            before = pts[-3:-1]
+            after = pts[-2:]
+        else:
+            if len(pts) < window * 2:
+                return 0.0
+            before = pts[-2 * window : -window]
+            after = pts[-window :]
 
         def segment_heading(seg: Sequence[TrackPoint]) -> float | None:
             if len(seg) < 2:
@@ -193,8 +218,10 @@ class Track:
         if h_before is None or h_after is None:
             return 0.0
 
-        # 两段之间的时间间隔
-        dt = max(after[0].timestamp - before[-1].timestamp, 1e-6)
+        # 取前后两段的中点时刻差，避免端点重叠导致 dt 退化为 1e-6 放大抖动
+        t_before = (before[0].timestamp + before[-1].timestamp) / 2.0
+        t_after = (after[0].timestamp + after[-1].timestamp) / 2.0
+        dt = max(t_after - t_before, 1e-6)
         return angle_difference(h_after, h_before) / dt
 
     def is_stationary(self, threshold: float = 0.005) -> bool:

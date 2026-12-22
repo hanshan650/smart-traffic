@@ -193,6 +193,7 @@ const statusColor = computed(
 )
 
 let timer: number | undefined
+let unmounted = false
 
 async function load(): Promise<void> {
   try {
@@ -203,6 +204,7 @@ async function load(): Promise<void> {
       publicApi.traffic({ limit: 100 }),
       publicApi.rank(10),
     ])
+    if (unmounted) return
     overview.value = o
     events.value = t.items
     rank.value = r.items
@@ -212,9 +214,9 @@ async function load(): Promise<void> {
     isDemo.value = Boolean(o.demo || t.demo)
     error.value = ''
   } catch (err) {
-    error.value = describeError(err).message
+    if (!unmounted) error.value = describeError(err).message
   } finally {
-    loading.value = false
+    if (!unmounted) loading.value = false
   }
 }
 
@@ -222,10 +224,12 @@ onMounted(async () => {
   // 定位与数据并行，不必等路况回来才请求权限
   startGeo()
   await load()
+  if (unmounted) return
   timer = window.setInterval(load, 30000)
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
   if (timer) window.clearInterval(timer)
 })
 

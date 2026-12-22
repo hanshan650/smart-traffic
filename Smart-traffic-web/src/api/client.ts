@@ -62,7 +62,11 @@ http.interceptors.response.use(
       try {
         const { default: router } = await import('@/router')
         const current = router.currentRoute.value
-        if (current.path !== '/login') {
+        const isPublicRoute =
+          current.path === '/login' ||
+          current.path === '/citizen' ||
+          current.path.startsWith('/citizen/')
+        if (!isPublicRoute) {
           void router.replace({ path: '/login', query: { redirect: current.fullPath } })
         }
       } catch {

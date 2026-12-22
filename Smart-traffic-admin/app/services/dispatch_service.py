@@ -100,7 +100,28 @@ class DispatchPlan:
 # 单条判据
 # ==========================================================================
 
-def _distance_evidence(distance_km: float, config: DispatchConfig, weight: float) -> DispatchEvidence:
+def _has_coords(lat: float, lng: float) -> bool:
+    """(0, 0) 视为未上报坐标，不参与球面距离优势计算。"""
+    return abs(lat) > 1e-7 or abs(lng) > 1e-7
+
+
+def _distance_evidence(
+    distance_km: float,
+    config: DispatchConfig,
+    weight: float,
+    *,
+    has_coords: bool = True,
+) -> DispatchEvidence:
+    if not has_coords:
+        return DispatchEvidence(
+            name='distance',
+            label='距离',
+            raw_value=0.0,
+            score=0.0,
+            weight=weight,
+            contribution=0.0,
+            detail='坐标缺失，未计入距离得分',
+        )
     score = max(0.0, 1.0 - distance_km / config.max_radius_km) if config.max_radius_km else 0.0
     return DispatchEvidence(
         name='distance',
@@ -195,11 +216,15 @@ def rank_candidates(
 
     candidates: list[DispatchCandidate] = []
 
+    incident_has_coords = _has_coords(incident.latitude, incident.longitude)
     for officer in officers:
-        distance = haversine_km(
-            incident.latitude, incident.longitude, officer.latitude, officer.longitude
+        both_have_coords = incident_has_coords and _has_coords(officer.latitude, officer.longitude)
+        distance = (
+            haversine_km(incident.latitude, incident.longitude, officer.latitude, officer.longitude)
+            if both_have_coords
+            else 0.0
         )
-        eta = distance / config.avg_speed_kmh * 60.0 if config.avg_speed_kmh else 0.0
+        eta = distance / config.avg_speed_kmh * 60.0 if (both_have_coords and config.avg_speed_kmh) else 0.0
 
         # 状态不符的直接排除，但仍出现在结果中（供人工核查）
         if officer.status in _EXCLUDED_STATUS:
@@ -217,7 +242,9 @@ def rank_candidates(
             ))
             continue
 
-        distance_ev = _distance_evidence(distance, config, weights['distance'])
+        distance_ev = _distance_evidence(
+            distance, config, weights['distance'], has_coords=both_have_coords
+        )
         skill_ev, matched = _skill_evidence(officer, required, weights['skill'])
         workload_ev = _workload_evidence(officer.active_cases, weights['workload'])
         status_ev = _status_evidence(officer.status, weights['status'])
@@ -240,7 +267,8 @@ def rank_candidates(
 
     # 可派者按分数降序，被排除者沉底（但仍可见）
     candidates.sort(key=lambda item: (item.excluded, -item.score))
-    return candidates[: max(1, top_n)] + [item for item in candidates[top_n:] if item.excluded]
+    limit = max(1, top_n)
+    return candidates[:limit] + [item for item in candidates[limit:] if item.excluded]
 
 
 def plan_dispatch(
@@ -262,10 +290,13 @@ def plan_dispatch(
             reason='当前没有可派警力（无在岗/出警中的警员，或警员库为空）',
         )
 
-    candidates = rank_candidates(
-        incident, officers, strategy=strategy, top_n=request.top_n
+    # 先对全部可用警员排序，确保指定警员即使排名在 top_n 之外也能被选中
+    all_candidates = rank_candidates(
+        incident, officers, strategy=strategy, top_n=len(officers)
     )
-    assignable = [item for item in candidates if not item.excluded]
+    assignable = [item for item in all_candidates if not item.excluded]
+    limit = max(1, request.top_n)
+    candidates = all_candidates[:limit] + [item for item in all_candidates[limit:] if item.excluded]
 
     # 指定警员的场景：把该人提到首位，其余保留供对照
     if request.officer_id:
@@ -279,7 +310,9 @@ def plan_dispatch(
                 candidates=candidates,
                 reason=f'指定的警员 {request.officer_id} 不在可派列表中（不存在或状态不符）',
             )
-        for item in assignable:
+        if picked not in candidates:
+            candidates = [picked] + candidates
+        for item in candidates:
             item.selected = item is picked
         return DispatchPlan(
             strategy=f'{strategy.value}/manual',

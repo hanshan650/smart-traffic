@@ -90,6 +90,58 @@ def probe(ffmpeg: str, path: Path) -> dict[str, str]:
     }
 
 
+def transcode_cv2_msmf(src: Path, dst: Path, max_seconds: float) -> bool:
+    """无 ffmpeg 时的 Windows Media Foundation H.264 转码兜底。"""
+    if os.name != 'nt':
+        return False
+    try:
+        import cv2
+    except ImportError:
+        return False
+
+    cap = cv2.VideoCapture(str(src))
+    if not cap.isOpened():
+        cap.release()
+        print('  ! OpenCV 无法打开源视频')
+        return False
+
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
+    if fps <= 0 or fps > 120:
+        fps = 25.0
+    max_frames = int(max_seconds * fps) if max_seconds > 0 else 0
+
+    writer = cv2.VideoWriter(
+        str(dst),
+        cv2.CAP_MSMF,
+        cv2.VideoWriter_fourcc(*'H264'),
+        fps,
+        (width, height),
+    )
+    if not writer.isOpened():
+        cap.release()
+        writer.release()
+        print('  ! Windows Media Foundation H.264 编码器初始化失败')
+        return False
+
+    written = 0
+    try:
+        while True:
+            if max_frames and written >= max_frames:
+                break
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                break
+            writer.write(frame)
+            written += 1
+    finally:
+        cap.release()
+        writer.release()
+
+    return written > 0 and dst.is_file() and dst.stat().st_size > 0
+
+
 def transcode(ffmpeg: str, src: Path, dst: Path, max_seconds: float, crf: int) -> bool:
     """转码为浏览器友好的 H.264 mp4。
 
@@ -188,7 +240,7 @@ def main() -> int:
         return 1
 
     ffmpeg = find_ffmpeg()
-    if not args.copy and not ffmpeg:
+    if not args.copy and not ffmpeg and os.name != 'nt':
         print('! 未找到 ffmpeg，无法转码。')
         print('  安装方式（任选其一）：')
         print('    1) winget install Gyan.FFmpeg')
@@ -212,8 +264,12 @@ def main() -> int:
                 continue
             if src.resolve() != dst.resolve():
                 shutil.copy2(src, dst)
-        else:
+        elif ffmpeg:
             if not transcode(ffmpeg, src, dst, args.max_seconds, args.crf):
+                continue
+        else:
+            print('  · 未安装 ffmpeg，使用 Windows Media Foundation 转码 H.264...')
+            if not transcode_cv2_msmf(src, dst, args.max_seconds):
                 continue
 
         info = probe(ffmpeg, dst) if ffmpeg else {}

@@ -109,6 +109,12 @@ def amap_geocode(
             detail={'success': False, 'error': f'高德接口调用失败：{exc}'},
         ) from exc
 
+    if str(payload.get('status')) != '1':
+        raise HTTPException(
+            status_code=502,
+            detail={'success': False, 'error': f"高德地理编码失败：{payload.get('info') or '未知错误'}"},
+        )
+
     geocodes = payload.get('geocodes') or []
     if not geocodes:
         raise HTTPException(
@@ -122,13 +128,20 @@ def amap_geocode(
             status_code=502,
             detail={'success': False, 'error': '高德返回坐标格式异常'},
         )
+    try:
+        lng, lat = float(location[0]), float(location[1])
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={'success': False, 'error': '高德返回坐标无法解析'},
+        ) from exc
 
     return {
         'success': True,
         'address': address,
         'formattedAddress': geocodes[0].get('formatted_address', ''),
-        'lng': float(location[0]),
-        'lat': float(location[1]),
+        'lng': lng,
+        'lat': lat,
     }
 
 
@@ -158,6 +171,12 @@ def amap_route(
             status_code=502,
             detail={'success': False, 'error': f'高德接口调用失败：{exc}'},
         ) from exc
+
+    if str(payload.get('status')) != '1':
+        raise HTTPException(
+            status_code=502,
+            detail={'success': False, 'error': f"高德路线规划失败：{payload.get('info') or '未知错误'}"},
+        )
 
     paths = (payload.get('route') or {}).get('paths') or []
     if not paths:

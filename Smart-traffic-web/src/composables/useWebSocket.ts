@@ -121,7 +121,10 @@ export function connect(): void {
 
     // 1008：服务端主动拒绝（未登录，或当前角色不需要实时推送）。
     // 这不是网络故障，重连只会白撞 —— 停在这里，等下次登录重建连接。
-    if (event.code === 1008) return
+    if (event.code === 1008) {
+      manualClose = true
+      return
+    }
 
     scheduleReconnect()
   }
@@ -141,8 +144,14 @@ export function disconnect(): void {
     reconnectTimer = null
   }
 
-  socket?.close()
-  socket = null
+  if (socket) {
+    socket.onopen = null
+    socket.onmessage = null
+    socket.onclose = null
+    socket.onerror = null
+    socket.close()
+    socket = null
+  }
   connected.value = false
 }
 
@@ -168,7 +177,7 @@ export function send(data: string): void {
 /** 页面重新可见时立刻重连，避免用户切回来还在等退避 */
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && !connected.value) {
+    if (document.visibilityState === 'visible' && !manualClose && !connected.value) {
       reconnectAttempts.value = 0
       if (reconnectTimer !== null) {
         clearTimeout(reconnectTimer)

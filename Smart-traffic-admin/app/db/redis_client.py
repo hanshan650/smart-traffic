@@ -41,7 +41,10 @@ _probe_lock = threading.Lock()
 # 探活失败后的冷却窗口（秒）。窗口内不再重复探活 ——
 # 探活本身要 2 秒，每个请求都付一次比“直接用不了 Redis”还糟。
 _OFFLINE_COOLDOWN = 30.0
+_ONLINE_CACHE_TTL = 10.0
 _offline_until = 0.0
+_online_until = 0.0
+_client_lock = threading.Lock()
 
 
 # ==========================================================================
@@ -53,14 +56,6 @@ def get_redis() -> redis.Redis:
 
     **Redis 不可用时抛 :class:`RedisUnavailable`，而不是返回一个
     会在使用时阻塞 36 秒的 client。**
-
-    这一点很关键：把预检放在这里而不是每个调用点，是为了让
-    “先探活再使用”成为默认行为 —— 原先只在 ``ping()`` 里做了预检，
-    其他原语直接调 redis-py，结果单次调用阻塞 36～37 秒
-    （详见 :func:`_available` 的说明）。
-
-    抛出而非返回 None，是为了不改变调用方已有的 `except RedisError`
-    降级写法 —— ``RedisUnavailable`` 是 ``RedisError`` 的子类。
     """
     global _client
 
@@ -69,21 +64,20 @@ def get_redis() -> redis.Redis:
             f'Redis 不可用（{settings.redis_host}:{settings.redis_port}），已跳过'
         )
 
-    if _client is None:
-        _client = redis.Redis(
-            host=settings.redis_host,
-            port=settings.redis_port,
-            db=settings.redis_db,
-            password=settings.redis_password or None,
-            decode_responses=True,
-            socket_connect_timeout=_CONNECT_TIMEOUT,
-            socket_timeout=_CONNECT_TIMEOUT,
-            # redis-py 默认会对连接类异常做指数退避重试（3 次），
-            # 在 Redis 未启动时会把一次健康检查拖到 50 秒以上，故显式关闭。
-            retry_on_error=[],
-            retry_on_timeout=False,
-        )
-    return _client
+    with _client_lock:
+        if _client is None:
+            _client = redis.Redis(
+                host=settings.redis_host,
+                port=settings.redis_port,
+                db=settings.redis_db,
+                password=settings.redis_password or None,
+                decode_responses=True,
+                socket_connect_timeout=_CONNECT_TIMEOUT,
+                socket_timeout=_CONNECT_TIMEOUT,
+                retry_on_error=[],
+                retry_on_timeout=False,
+            )
+        return _client
 
 
 def _tcp_reachable() -> bool:
@@ -112,49 +106,43 @@ class RedisUnavailable(RedisError):
     """
 
 
-def _available() -> bool:
-    """统一的可用性预检，**所有原语在触碰 redis-py 之前都必须先过这里**。
+def _available(force_probe: bool = False) -> bool:
+    """统一的可用性预检。
 
-    为什么不能只靠 socket_connect_timeout
-    -------------------------------------
-    实测（Redis 未启动，Windows）：
-
-      ``acquire_once`` / ``set_json`` / ``get_json``  各阻塞 **36～37 秒**
-
-    而 client 上明明配了 ``socket_connect_timeout=1.5`` 与
-    ``retry_on_error=[]``。原因是 redis-py 对 ``localhost`` 会先试
-    IPv6 再回退 IPv4，加上内部的连接尝试逻辑，超时参数兜不住这个组合。
-
-    原来的写法只在 ``ping()`` 里做预检，其余原语直接调 redis-py ——
-    于是"处处优雅降级"的设计仍在 `/reports/{no}/review` 上卡了 30 秒
-    （数据其实已经写进 MongoDB，客户端却等不到响应）。
-
-    冷却机制
-    --------
-    探活本身也要 2 秒（同样是双栈解析的代价）。所以失败后进入冷却窗口，
-    窗口内直接返回 False，不再重复探活 —— 否则每个请求都要付这 2 秒。
-    冷却结束后自动重新探活，Redis 恢复后无需重启进程。
+    * 冷却窗口内直接返回 False，避免反复付 2 秒双栈探测代价；
+    * 在线缓存窗口内免去每次请求都新建/关闭一条裸 TCP 连接（防止 TIME_WAIT 耗尽）。
     """
-    global _offline_until
+    global _offline_until, _online_until
 
     now = time.monotonic()
-
-    # 已知离线：冷却窗口内不重复探活
-    if now < _offline_until:
-        return False
+    with _client_lock:
+        if now < _offline_until:
+            return False
+        if not force_probe and now < _online_until:
+            return True
 
     ok = _tcp_reachable()
-    if ok:
-        _offline_until = 0.0
-        return True
+    now_after = time.monotonic()
+    with _client_lock:
+        if ok:
+            _offline_until = 0.0
+            _online_until = now_after + _ONLINE_CACHE_TTL
+            return True
+        _online_until = 0.0
+        _offline_until = now_after + _OFFLINE_COOLDOWN
+        return False
 
-    _offline_until = now + _OFFLINE_COOLDOWN
-    return False
+
+def _mark_offline() -> None:
+    global _offline_until, _online_until
+    with _client_lock:
+        _online_until = 0.0
+        _offline_until = time.monotonic() + _OFFLINE_COOLDOWN
 
 
 def ping() -> bool:
     """真实连通性探测（不缓存）。"""
-    return _available()
+    return _available(force_probe=True)
 
 
 def ping_cached(ttl: float = _PROBE_TTL) -> bool:
@@ -181,13 +169,16 @@ def ping_cached(ttl: float = _PROBE_TTL) -> bool:
 
 
 def close() -> None:
-    global _client
-    if _client is not None:
-        try:
-            _client.close()
-        except RedisError:
-            pass
-        _client = None
+    global _client, _online_until, _offline_until
+    with _client_lock:
+        if _client is not None:
+            try:
+                _client.close()
+            except RedisError:
+                pass
+            _client = None
+        _online_until = 0.0
+        _offline_until = 0.0
 
 
 # ==========================================================================
@@ -204,19 +195,24 @@ def set_json(key: str, value: Any, ttl: int | None = None) -> None:
     payload = json.dumps(value, ensure_ascii=False, default=str)
     try:
         client = get_redis()
-        if ttl:
+        if ttl is not None and ttl > 0:
             client.setex(key, ttl, payload)
         else:
             client.set(key, payload)
-    except RedisError:
+    except RedisUnavailable:
         pass
+    except RedisError:
+        _mark_offline()
 
 
 def get_json(key: str) -> Any | None:
     """读取 JSON，任何异常均返回 None。"""
     try:
         raw = get_redis().get(key)
+    except RedisUnavailable:
+        return None
     except RedisError:
+        _mark_offline()
         return None
     if raw is None:
         return None
@@ -337,6 +333,16 @@ def sadd_members(key: str, members: list[str]) -> None:
         return
     try:
         get_redis().sadd(make_key(key), *[str(item) for item in members])
+    except (RedisError, OSError):
+        pass
+
+
+def srem_members(key: str, members: list[str]) -> None:
+    """从索引集合中移除已过期或失效的成员。"""
+    if not members:
+        return
+    try:
+        get_redis().srem(make_key(key), *[str(item) for item in members])
     except (RedisError, OSError):
         pass
 

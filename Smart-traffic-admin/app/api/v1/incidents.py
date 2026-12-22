@@ -34,7 +34,12 @@ from app.models.schemas import (
     IncidentStats,
 )
 from app.services import incident_service
-from app.services.incident_service import IncidentError
+from app.services.incident_service import (
+    IncidentConflictError,
+    IncidentError,
+    IncidentNotFoundError,
+    IncidentUnavailableError,
+)
 
 router = APIRouter(prefix='/incidents', tags=['警情调度'])
 
@@ -124,37 +129,39 @@ def report_incident(
     """向交警平台上报。失败时返回 200 且 ``reportStatus=failed``（见模块文档）。"""
     try:
         return incident_service.report_incident(incident_id, reporter)
-    except IncidentError as exc:
+    except IncidentNotFoundError as exc:
         raise _not_found(incident_id) from exc
+    except IncidentUnavailableError as exc:
+        raise _service_unavailable(exc) from exc
+    except IncidentError as exc:
+        raise HTTPException(status_code=400, detail={'success': False, 'error': str(exc)}) from exc
 
 
 @router.post('/{incident_id}/retry', response_model=Incident, summary='重试上报')
 def retry_report(incident_id: str) -> Incident:
     try:
         return incident_service.retry_report(incident_id)
-    except IncidentError as exc:
+    except IncidentNotFoundError as exc:
         raise _not_found(incident_id) from exc
+    except IncidentUnavailableError as exc:
+        raise _service_unavailable(exc) from exc
+    except IncidentError as exc:
+        raise HTTPException(status_code=400, detail={'success': False, 'error': str(exc)}) from exc
 
 
 @router.post('/{incident_id}/dispatch', response_model=Incident, summary='智能派警')
 def dispatch_incident(incident_id: str, request: DispatchRequest) -> Incident:
-    """按策略选出最优警员并落库。
-
-    响应中的 ``candidates`` 含每名候选的评分明细（距离 / 技能 / 负载 / 状态
-    四条的原始值、归一化得分、权重与贡献），可直接渲染"为什么是他"。
-
-    无人可派时返回 **409**，因为这是业务状态而非服务故障 —— 前端应提示
-    "当前无可派警力"而不是"服务器错误"。
-    """
+    """按策略选出最优警员并落库。"""
     try:
         return incident_service.dispatch_incident(incident_id, request)
+    except IncidentNotFoundError as exc:
+        raise _not_found(incident_id) from exc
+    except IncidentUnavailableError as exc:
+        raise _service_unavailable(exc) from exc
     except IncidentError as exc:
-        message = str(exc)
-        if '不存在' in message:
-            raise _not_found(incident_id) from exc
         raise HTTPException(
             status_code=409,
-            detail={'success': False, 'error': message},
+            detail={'success': False, 'error': str(exc)},
         ) from exc
 
 
@@ -164,18 +171,15 @@ def update_status(
     action: str = Query(..., description='accept / arrive / close'),
     note: str = Query('', description='处置备注，写入时间线'),
 ) -> Incident:
-    """推进状态：``accept`` 接警 → ``arrive`` 到场 → ``close`` 办结。
-
-    办结时会释放警员负载（``activeCases -1``），
-    使下一轮派警的「负载」判据反映真实情况。
-    """
+    """推进状态：``accept`` 接警 → ``arrive`` 到场 → ``close`` 办结。"""
     try:
         return incident_service.update_status(incident_id, action, note)
-    except IncidentError as exc:
-        message = str(exc)
-        if '不存在' in message:
-            raise _not_found(incident_id) from exc
+    except IncidentNotFoundError as exc:
+        raise _not_found(incident_id) from exc
+    except IncidentUnavailableError as exc:
+        raise _service_unavailable(exc) from exc
+    except (IncidentConflictError, IncidentError) as exc:
         raise HTTPException(
             status_code=409,
-            detail={'success': False, 'error': message},
+            detail={'success': False, 'error': str(exc)},
         ) from exc

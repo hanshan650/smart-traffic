@@ -23,6 +23,7 @@ import { useEventStore } from '@/stores/event'
 import { useSystemStore } from '@/stores/system'
 import { useVideoStore } from '@/stores/video'
 import { buildCameraLabel } from '@/utils/camera'
+import { parseServerTime } from '@/utils/time'
 import {
   CONGESTION_COLOR,
   CONGESTION_LABEL,
@@ -175,11 +176,18 @@ async function rejectEvent(eventId: string): Promise<void> {
   eventStore.dismissLatest()
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  const tag = el.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
+}
+
 function handleKeydown(event: KeyboardEvent): void {
   const pending = eventStore.latestPending
   if (!pending) return
 
-  if (event.code === 'Space') {
+  if (event.code === 'Space' && !isEditableTarget(event.target)) {
     event.preventDefault()
     void confirmEvent(pending.id)
   } else if (event.code === 'Escape') {
@@ -188,16 +196,15 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 function formatTime(iso: string): string {
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime())
-    ? '--:--:--'
-    : date.toLocaleTimeString('zh-CN', { hour12: false })
+  const date = parseServerTime(iso)
+  return date ? date.toLocaleTimeString('zh-CN', { hour12: false }) : '--:--:--'
 }
 
 // ---------------------------------------------------------------- 生命周期
 
 let clockTimer: ReturnType<typeof setInterval> | null = null
 let detectTimer: ReturnType<typeof setInterval> | null = null
+let unmounted = false
 
 onMounted(async () => {
   updateScale()
@@ -205,9 +212,12 @@ onMounted(async () => {
   window.addEventListener('keydown', handleKeydown)
 
   await systemStore.bootstrap()
+  if (unmounted) return
   void eventStore.load({ limit: 50 })
   await setupWall(4)
+  if (unmounted) return
   await loadRank()
+  if (unmounted) return
   void detectAll()
 
   clockTimer = setInterval(() => {
@@ -222,6 +232,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
   window.removeEventListener('resize', updateScale)
   window.removeEventListener('keydown', handleKeydown)
   if (clockTimer !== null) clearInterval(clockTimer)

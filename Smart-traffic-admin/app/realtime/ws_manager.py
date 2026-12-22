@@ -8,10 +8,11 @@ WebSocket 连接管理
 +----------------+------------------------------------------+
 | ``event:new``  | 新事件产生                               |
 | ``event:update``| 事件状态变更（确认 / 误报）              |
+| ``stall:alert``| 违停告警推送                             |
 | ``snapshot``   | 检测快照更新                             |
 | ``officer:update`` | 警员位置/状态实时变化              |
 | ``health``     | 系统健康状态                             |
-| ``pong``       | 心跳应答                                 |
+| ``pong`` / ``echo`` | 心跳应答与回声                      |
 +----------------+------------------------------------------+
 
 线程安全说明
@@ -56,24 +57,26 @@ class ConnectionManager:
             await self.disconnect(websocket)
 
     async def broadcast(self, channel: str, payload: Any = None) -> int:
-        """向所有连接广播，返回成功投递数。
-
-        采用「快照遍历 + 失败即移除」策略，避免在迭代中修改集合。
-        """
+        """向所有连接并发广播，单连接 2 秒超时，防止慢客户端阻塞全局推送。"""
         message = WsMessage(channel=channel, payload=payload)
         data = message.model_dump(mode='json', by_alias=True)
 
         async with self._lock:
             targets = list(self._connections)
 
-        dead: list = []
-        delivered = 0
-        for websocket in targets:
+        if not targets:
+            return 0
+
+        async def _send_one(ws: WebSocket) -> bool:
             try:
-                await websocket.send_json(data)
-                delivered += 1
+                await asyncio.wait_for(ws.send_json(data), timeout=2.0)
+                return True
             except Exception:
-                dead.append(websocket)
+                return False
+
+        results = await asyncio.gather(*(_send_one(ws) for ws in targets))
+        dead = [ws for ws, ok in zip(targets, results) if not ok]
+        delivered = sum(1 for ok in results if ok)
 
         if dead:
             async with self._lock:
@@ -115,5 +118,5 @@ def broadcast_threadsafe(channel: str, payload: Any = None) -> None:
 def stats() -> dict[str, Any]:
     return {
         'connections': manager.count,
-        'loop_bound': _loop is not None and not _loop.is_closed(),
+        'loopBound': _loop is not None and not _loop.is_closed(),
     }

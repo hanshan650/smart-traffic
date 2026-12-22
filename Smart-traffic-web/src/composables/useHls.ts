@@ -18,8 +18,21 @@ const HLS_PATTERN = /\.m3u8(\?|#|$)/i
 export function useHls(videoEl: Ref<HTMLVideoElement | null>, url: Ref<string>) {
   const status = ref<HlsStatus>('loading')
   let hls: Hls | null = null
+  let attachSeq = 0
+  let metadataTarget: HTMLVideoElement | null = null
+  let metadataHandler: (() => void) | null = null
+
+  function clearMetadataListener(): void {
+    if (metadataTarget && metadataHandler) {
+      metadataTarget.removeEventListener('loadedmetadata', metadataHandler)
+    }
+    metadataTarget = null
+    metadataHandler = null
+  }
 
   function destroy(): void {
+    attachSeq += 1
+    clearMetadataListener()
     if (hls) {
       hls.destroy()
       hls = null
@@ -39,6 +52,7 @@ export function useHls(videoEl: Ref<HTMLVideoElement | null>, url: Ref<string>) 
    */
   function attach(target: string): void {
     destroy()
+    const seq = ++attachSeq
 
     const video = videoEl.value
     if (!video || !target) {
@@ -55,23 +69,23 @@ export function useHls(videoEl: Ref<HTMLVideoElement | null>, url: Ref<string>) 
       video.src = target
       // 各瓦片随机起点：否则同一段素材在多路画面里完全同步，
       // 一眼就能看出是"同一段录像"，失去监控墙的真实感。
-      video.addEventListener(
-        'loadedmetadata',
-        () => {
-          const { duration } = video
-          if (Number.isFinite(duration) && duration > 4) {
-            video.currentTime = Math.random() * duration * 0.7
-          }
-        },
-        { once: true },
-      )
+      const onLoadedMetadata = () => {
+        if (seq !== attachSeq) return
+        const { duration } = video
+        if (Number.isFinite(duration) && duration > 4) {
+          video.currentTime = Math.random() * duration * 0.7
+        }
+      }
+      metadataTarget = video
+      metadataHandler = onLoadedMetadata
+      video.addEventListener('loadedmetadata', onLoadedMetadata, { once: true })
       void video
         .play()
         .then(() => {
-          status.value = 'playing'
+          if (seq === attachSeq) status.value = 'playing'
         })
         .catch(() => {
-          status.value = 'error'
+          if (seq === attachSeq) status.value = 'error'
         })
       return
     }
@@ -83,11 +97,12 @@ export function useHls(videoEl: Ref<HTMLVideoElement | null>, url: Ref<string>) 
       hls.loadSource(target)
       hls.attachMedia(video)
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (seq !== attachSeq) return
         void video.play().catch(() => undefined)
         status.value = 'playing'
       })
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) status.value = 'error'
+        if (seq === attachSeq && data.fatal) status.value = 'error'
       })
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = target

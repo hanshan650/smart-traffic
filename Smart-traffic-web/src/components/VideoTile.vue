@@ -129,8 +129,9 @@ const { status, attach } = useHls(videoEl, streamUrl)
 <style scoped>
 .tile {
   position: relative;
+  width: 100%;
+  min-width: 0;
   aspect-ratio: 16 / 9;
-  min-height: 180px;
   background: #000;
   border: 1px solid var(--border);
   border-radius: var(--radius);

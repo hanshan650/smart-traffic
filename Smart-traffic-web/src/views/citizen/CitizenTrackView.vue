@@ -14,7 +14,7 @@
   点"查看进度"可以直达，不必手输。
 -->
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { citizenReportApi } from '@/api/citizen'
@@ -68,12 +68,16 @@ const REFRESH_CONCURRENCY = 4
  * 用 `allSettled` 而非 `all`：某一条查不到（编号失效、服务端已清理）
  * 不该让整批刷新失败 —— 其余几条的状态仍然是有效的。
  */
+let unmounted = false
+let searchSeq = 0
+
 async function refreshStatuses(): Promise<void> {
   if (!entries.value.length) return
   refreshing.value = true
   try {
     const targets = entries.value.slice(0, REFRESH_MAX)
     for (let i = 0; i < targets.length; i += REFRESH_CONCURRENCY) {
+      if (unmounted) return
       const batch = targets.slice(i, i + REFRESH_CONCURRENCY)
       await Promise.allSettled(
         batch.map(async (item) => {
@@ -86,11 +90,12 @@ async function refreshStatuses(): Promise<void> {
           })
         }),
       )
+      if (unmounted) return
       // 每批回来就更新一次，用户能边看边刷新，不用等全部跑完
       entries.value = loadMyReports()
     }
   } finally {
-    refreshing.value = false
+    if (!unmounted) refreshing.value = false
   }
 }
 
@@ -109,6 +114,7 @@ async function search(preset?: string): Promise<void> {
     error.value = '请输入上报编号'
     return
   }
+  const seq = ++searchSeq
   // 从列表点进来时把编号回填到输入框，用户能看清查的是哪一条
   reportNo.value = value
   loading.value = true
@@ -116,6 +122,7 @@ async function search(preset?: string): Promise<void> {
   report.value = null
   try {
     const result = await citizenReportApi.track(value)
+    if (unmounted || seq !== searchSeq) return
     report.value = result.report
     // 顺手同步到本机列表，免得列表上还挂着旧的提交态
     updateMyReport(value, {
@@ -124,9 +131,10 @@ async function search(preset?: string): Promise<void> {
     })
     entries.value = loadMyReports()
   } catch (err) {
+    if (unmounted || seq !== searchSeq) return
     error.value = describeError(err).message
   } finally {
-    loading.value = false
+    if (!unmounted && seq === searchSeq) loading.value = false
   }
 }
 
@@ -139,6 +147,10 @@ onMounted(() => {
     reportNo.value = fromQuery
     void search(fromQuery)
   }
+})
+
+onBeforeUnmount(() => {
+  unmounted = true
 })
 </script>
 

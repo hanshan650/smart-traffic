@@ -19,9 +19,11 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
+from app.core.observability import get_logger
 from app.ml import accident_forecast, flow_forecast
 from app.ml.common import ModelNotReady, load_json, torch_available
 
+logger = get_logger(__name__)
 router = APIRouter(prefix='/ml', tags=['机器学习'])
 
 _JOB_LOCK = threading.Lock()
@@ -67,14 +69,15 @@ def _run_training(target: str) -> None:
             running=False,
             stage='训练完成',
             progress=1.0,
-            finishedAt=datetime.now().isoformat(timespec='seconds'),
+            finishedAt=datetime.utcnow().isoformat(timespec='seconds'),
             error='',
         )
     except Exception as exc:  # pragma: no cover
+        logger.exception('ML 模型训练任务失败（target=%s）', target)
         _update_job(
             running=False,
             stage='训练失败',
-            finishedAt=datetime.now().isoformat(timespec='seconds'),
+            finishedAt=datetime.utcnow().isoformat(timespec='seconds'),
             error=str(exc),
         )
 
@@ -109,7 +112,7 @@ def flow_forecast_endpoint(
 
     return {
         'success': True,
-        'generatedAt': datetime.now().isoformat(timespec='seconds'),
+        'generatedAt': datetime.utcnow().isoformat(timespec='seconds'),
         'thresholds': flow_forecast.thresholds(),
         'count': len(items),
         'items': items,
@@ -143,7 +146,7 @@ def accident_forecast_endpoint(
 
     return {
         'success': True,
-        'generatedAt': datetime.now().isoformat(timespec='seconds'),
+        'generatedAt': datetime.utcnow().isoformat(timespec='seconds'),
         'count': len(items),
         'items': items,
     }
@@ -183,7 +186,7 @@ def trigger_train(
             'target': target,
             'stage': '准备启动训练…',
             'progress': 0.0,
-            'startedAt': datetime.now().isoformat(timespec='seconds'),
+            'startedAt': datetime.utcnow().isoformat(timespec='seconds'),
             'finishedAt': None,
             'error': '',
         })
